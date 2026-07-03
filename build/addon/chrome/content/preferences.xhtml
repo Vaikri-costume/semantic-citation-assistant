@@ -1,0 +1,163 @@
+<linkset>
+  <html:link rel="localization" href="semanticcitationassistant-preferences.ftl" />
+</linkset>
+<vbox id="zotero-prefpane-semanticcitationassistant" onload="Zotero.SemanticCitationAssistant.hooks.onPrefsEvent('load', {window})">
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-refresh"></html:h2>
+    <checkbox native="true" id="semanticcitationassistant-auto-refresh" data-l10n-id="semanticcitationassistant-autoRefresh"
+      preference="extensions.zotero.semanticcitationassistant.autoRefresh" />
+    <html:div style="
+        display: flex;
+        margin-top: .5em;
+        flex-direction: row;
+        align-items: left;
+        width: 80%;
+      ">
+      <html:input style="
+          width: 100%;
+          margin: auto .5em;
+        " type="text" id="semanticcitationassistant-not-auto-refresh-item-types"
+        preference="extensions.zotero.semanticcitationassistant.notAutoRefreshItemTypes">
+      </html:input>
+    </html:div>
+  </groupbox>
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-source"></html:h2>
+    <html:div style="
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      margin-left: .7em;
+    ">
+      <html:span style="margin: 4px 0;" data-l10n-id="semanticcitationassistant-prioritySource-start"></html:span>
+      <menulist native="true" style="height: 1.5em; margin: auto .5em;" id="semanticcitationassistant-priority-source"
+        preference="extensions.zotero.semanticcitationassistant.prioritySource">
+        <menupopup>
+          <menuitem value="PDF" label="PDF"></menuitem>
+          <menuitem value="API" label="API"></menuitem>
+        </menupopup>
+      </menulist>
+      <html:span style="margin: 4px 0;" data-l10n-id="semanticcitationassistant-prioritySource-end"></html:span>
+    </html:div>
+    <html:div style="
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      margin-left: .7em;
+    ">
+      <html:span style="margin: 4px 0; margin-right: .5em;" data-l10n-id="semanticcitationassistant-preLoadingPageNum-start"></html:span>
+      <html:input style="width: 2em; margin: auto 0; height: 1em;" type="text" id="semanticcitationassistant-min-pre-load-page-num"
+        preference="extensions.zotero.semanticcitationassistant.preLoadingPageNum">
+      </html:input>
+      <html:span style="margin: 4px 0; margin-left: .5em;" data-l10n-id="semanticcitationassistant-preLoadingPageNum-end"></html:span>
+    </html:div>
+  </groupbox>
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-tip"></html:h2>
+    <hbox style="margin: 4px 0;margin-left: .7em;">
+      <html:span style="margin: auto 0; margin-right: .5em;" data-l10n-id="semanticcitationassistant-tipBackgroundColor"></html:span>
+      <html:input style="width: 6em; margin: auto 0; height: 1em;" type="text" id="semanticcitationassistant-tip-background-color"
+        preference="extensions.zotero.semanticcitationassistant.tipBackgroundColor">
+      </html:input>
+      <html:span style="margin: auto 0; margin-left: 1em; margin-right: .5em;" data-l10n-id="semanticcitationassistant-tipTitleColor"></html:span>
+      <html:input style="width: 6em; margin: auto 0; height: 1em;" type="text" id="semanticcitationassistant-tip-title-color"
+        preference="extensions.zotero.semanticcitationassistant.tipTitleColor">
+      </html:input>
+    </hbox>
+    <html:div style="
+      display: flex;
+      flex-direction: row;
+    ">
+      <checkbox native="true" id="semanticcitationassistant-is-show-tip" data-l10n-id="semanticcitationassistant-isShowTip-start"
+        preference="extensions.zotero.semanticcitationassistant.isShowTip" style="margin-right: .5em;"/>
+      <html:input style="width: 4em; margin: auto 0; height: 1em;" type="text"
+        id="semanticcitationassistant-remove-tip-after-millisecond"
+        preference="extensions.zotero.semanticcitationassistant.showTipAfterMillisecond">
+      </html:input>
+      <html:span style="margin: auto 0; margin-left: .5em;" data-l10n-id="semanticcitationassistant-isShowTip-end"></html:span>
+    </html:div>
+    <checkbox native="true" id="semanticcitationassistant-ctrl-click-translate" data-l10n-id="semanticcitationassistant-ctrlClickTranslate"
+      preference="extensions.zotero.semanticcitationassistant.ctrlClickTranslate" />
+    <hbox style="margin: 4px 0;margin-left: .7em;">
+      <html:span style="margin: auto 0; margin-right: .5em;" data-l10n-id="semanticcitationassistant-shadeMillisecond-start"></html:span>
+      <html:input style="width: 4em; margin: auto 0; height: 1em;" type="text" id="semanticcitationassistant-shade-millisecond"
+        preference="extensions.zotero.semanticcitationassistant.shadeMillisecond">
+      </html:input>
+      <html:span style="margin: auto 0; margin-left: .5em;" data-l10n-id="semanticcitationassistant-shadeMillisecond-end"></html:span>
+    </hbox>
+    <hbox style="margin: 4px 0;margin-left: .7em;">
+      <html:span style="margin: auto 0;margin-right: .5em;" data-l10n-id="semanticcitationassistant-removeTipAfterMillisecond-start"></html:span>
+      <html:input style="width: 4em; margin: auto 0; height: 1em;" type="text"
+        id="semanticcitationassistant-remove-tip-after-millisecond"
+        preference="extensions.zotero.semanticcitationassistant.removeTipAfterMillisecond">
+      </html:input>
+      <html:span style="margin: auto 0; margin-left: .5em;" data-l10n-id="semanticcitationassistant-removeTipAfterMillisecond-end">
+      </html:span>
+    </hbox>
+  </groupbox>
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-related"></html:h2>
+    <checkbox native="true" id="semanticcitationassistant-loading-related" data-l10n-id="semanticcitationassistant-loadingRelated"
+      preference="extensions.zotero.semanticcitationassistant.loadingRelated" />
+  </groupbox>
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-save"></html:h2>
+    <checkbox native="true" id="semanticcitationassistant-save-pdf-references" data-l10n-id="semanticcitationassistant-savePDFReferences"
+      preference="extensions.zotero.semanticcitationassistant.savePDFReferences" />
+    <checkbox native="true" id="semanticcitationassistant-save-api-references" data-l10n-id="semanticcitationassistant-saveAPIReferences"
+      preference="extensions.zotero.semanticcitationassistant.saveAPIReferences" />
+  </groupbox>
+  <groupbox>
+    <html:h2 data-l10n-id="semanticcitationassistant-caption-match"></html:h2>
+    <hbox style="margin-left: .7em;display: flex;align-items: center;">
+      <html:span style="margin: auto 0; margin-right: .5em;" data-l10n-id="semanticcitationassistant-notInLibraryOpacity-start"></html:span>
+      <html:input style="width: 4em; margin: auto 0; height: 1em;" type="range" min="0" max="1" step="0.01" id="semanticcitationassistant-not-in-library-opacity"
+        preference="extensions.zotero.semanticcitationassistant.notInLibraryOpacity">
+      </html:input>
+      <html:span style="margin: auto 0; margin-left: .5em;" data-l10n-id="semanticcitationassistant-notInLibraryOpacity-end"></html:span>
+    </hbox>
+  </groupbox>
+
+  <groupbox>
+    <html:h2>Semantic Citation Assistant Settings</html:h2>
+    
+    <!-- API Key Input -->
+    <html:div style="display: flex; flex-direction: row; align-items: center; margin-left: .7em; margin-bottom: 0.5em;">
+      <html:span style="margin-right: .5em;">Semantic Scholar API Key:</html:span>
+      <html:input style="flex-grow: 1; height: 1.5em;" type="text" id="semanticcitationassistant-api-key"
+        preference="extensions.zotero.semanticcitationassistant.apiKey" />
+    </html:div>
+
+    <!-- Citation Graph Mode -->
+    <html:div style="display: flex; flex-direction: row; align-items: center; margin-left: .7em; margin-bottom: 0.5em;">
+      <html:span style="margin-right: .5em;">Citation Graph Mode:</html:span>
+      <menulist native="true" style="height: 1.5em;" id="semanticcitationassistant-graph-mode"
+        preference="extensions.zotero.semanticcitationassistant.graphMode">
+        <menupopup>
+          <menuitem value="library" label="Library Mode (Internal links only)"></menuitem>
+          <menuitem value="queries" label="Queries Mode (External API citations)"></menuitem>
+          <menuitem value="dual" label="Dual Mode (Combined)"></menuitem>
+        </menupopup>
+      </menulist>
+    </html:div>
+
+    <!-- Colors configuration -->
+    <html:div style="display: flex; flex-direction: column; margin-left: .7em;">
+      <html:span style="font-weight: bold; margin-bottom: 0.25em;">Color Interpolation Ranges:</html:span>
+      
+      <hbox style="align-items: center; margin-bottom: 0.25em;">
+        <html:span style="width: 15em;">In Library (Newest to Oldest):</html:span>
+        <html:input type="color" id="semanticcitationassistant-color-in-library-to" preference="extensions.zotero.semanticcitationassistant.colorInLibraryTo" style="width: 3em; margin-right: 0.5em;" />
+        <html:span>to</html:span>
+        <html:input type="color" id="semanticcitationassistant-color-in-library-from" preference="extensions.zotero.semanticcitationassistant.colorInLibraryFrom" style="width: 3em; margin-left: 0.5em;" />
+      </hbox>
+
+      <hbox style="align-items: center;">
+        <html:span style="width: 15em;">Not in Library (Newest to Oldest):</html:span>
+        <html:input type="color" id="semanticcitationassistant-color-not-in-library-to" preference="extensions.zotero.semanticcitationassistant.colorNotInLibraryTo" style="width: 3em; margin-right: 0.5em;" />
+        <html:span>to</html:span>
+        <html:input type="color" id="semanticcitationassistant-color-not-in-library-from" preference="extensions.zotero.semanticcitationassistant.colorNotInLibraryFrom" style="width: 3em; margin-left: 0.5em;" />
+      </hbox>
+    </html:div>
+  </groupbox>
+</vbox>

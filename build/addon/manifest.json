@@ -1,0 +1,21 @@
+{
+  "manifest_version": 2,
+  "name": "Semantic Citation Assistant",
+  "version": "1.0.0",
+  "description": "Semantic Citation Assistant for Zotero",
+  "homepage_url": "https://github.com/Vaikri-costume/semantic-citation-assistant#readme",
+  "author": "Polygon",
+  "icons": {
+    "48": "chrome/content/icons/favicon@0.5x.png",
+    "96": "chrome/content/icons/favicon.png"
+  },
+  "applications": {
+    "zotero": {
+      "id": "semantic-citation-assistant@polygon.org",
+      "update_url": "https://raw.githubusercontent.com/Vaikri-costume/semantic-citation-assistant/main/update.json",
+      "strict_min_version": "6.999",
+      "strict_max_version": "9.0.*"
+
+    }
+  }
+}

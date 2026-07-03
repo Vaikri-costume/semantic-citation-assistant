@@ -1,0 +1,10 @@
+prefs-label = 语义引文助手
+tabpanel-reader-tab-label = 语义引文助手
+relatedbox-number-label = 条参考文献：
+relatedbox-refresh-label = 刷新
+relatedbox-search-placeholder = 搜索参考文献
+readpaper-tip = 论文阅读平台ReadPaper共收录近2亿篇论文、2.7亿位作者、近3万所高校及研究机构，几乎涵盖了全人类所有学科。科研工作离不开论文的帮助，如何读懂论文，读好论文，这本身就是一个很大的命题，我们的使命是：“让天下没有难读的论文”
+cnki-tip = 中国知网知识发现网络平台—面向海内外读者提供中国学术文献、外文文献、学位论文、报纸、会议、年鉴、工具书等各类资源统一检索、统一导航、在线阅读和下载服务。
+cnki-downloads = 知网下载量
+cnki-configure-msg = 请配置知网研学账号密码后重试
+copy-all-references = 复制所有参考文献

@@ -1,0 +1,10 @@
+prefs-label = Semantic Citation Assistant
+tabpanel-reader-tab-label = Semantic Citation Assistant
+relatedbox-number-label = references:
+relatedbox-refresh-label = Refresh
+relatedbox-search-placeholder = Search References
+readpaper-tip = ReadPaper is a paper reading platform covering nearly 200 million papers, 270 million authors, and nearly 30,000 universities and research institutions, spanning almost all human disciplines. Scientific research is inseparable from papers. How to read and understand papers is a huge topic. Our mission is: "Make there be no hard-to-read papers in the world".
+cnki-tip = CNKI Knowledge Discovery Network Platform—providing unified retrieval, navigation, online reading, and download services for Chinese academic literature, foreign literature, dissertations, newspapers, conferences, yearbooks, reference books, etc., for readers at home and abroad.
+cnki-downloads = CNKI Downloads
+cnki-configure-msg = Please configure your CNKI Study account and password and try again
+copy-all-references = Copy all references
