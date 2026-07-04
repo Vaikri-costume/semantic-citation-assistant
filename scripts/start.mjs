@@ -99,7 +99,7 @@ if (existsSync(prefsPath)) {
   console.log("[info] Preloaded new prefs.js with custom dataDir and auto-enable preferences.");
 }
 
-const startZotero = `"${zoteroBinPath}" --debugger --purgecaches -profile "${profilePath}"`;
+const startZotero = `"${zoteroBinPath}" -no-remote --debugger --purgecaches -profile "${profilePath}"`;
 
 execSync(startZotero);
 exit(0);
