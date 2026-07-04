@@ -55,6 +55,8 @@ if (existsSync(addonProxyFilePath)) {
 const prefsPath = path.join(profilePath, "prefs.js");
 if (existsSync(prefsPath)) {
   const PrefsLines = readFileSync(prefsPath, "utf-8").split("\n");
+  let hasAutoDisable = false;
+  let hasStartupScan = false;
   const filteredLines = PrefsLines.map((line) => {
     if (
       line.includes("extensions.lastAppBuildId") ||
@@ -62,18 +64,39 @@ if (existsSync(prefsPath)) {
     ) {
       return;
     }
+    if (line.includes("extensions.autoDisableScopes")) {
+      hasAutoDisable = true;
+      return `user_pref("extensions.autoDisableScopes", 0);`;
+    }
+    if (line.includes("extensions.startupScanScopes")) {
+      hasStartupScan = true;
+      return `user_pref("extensions.startupScanScopes", 15);`;
+    }
     if (line.includes("extensions.zotero.dataDir") && dataDir !== "") {
       return `user_pref("extensions.zotero.dataDir", "${dataDir.replace(/\\/g, "\\\\")}");`;
     }
     return line;
-  });
+  }).filter(Boolean);
+
+  if (!hasAutoDisable) {
+    filteredLines.push(`user_pref("extensions.autoDisableScopes", 0);`);
+  }
+  if (!hasStartupScan) {
+    filteredLines.push(`user_pref("extensions.startupScanScopes", 15);`);
+  }
+
   const updatedPrefs = filteredLines.join("\n");
   writeFileSync(prefsPath, updatedPrefs, "utf-8");
   console.log("[info] The <profile>/prefs.js has been modified.");
 } else if (dataDir !== "") {
-  // If prefs.js doesn't exist, create it with the custom dataDir preference preloaded
-  writeFileSync(prefsPath, `user_pref("extensions.zotero.dataDir", "${dataDir.replace(/\\/g, "\\\\")}");\n`, "utf-8");
-  console.log("[info] Preloaded new prefs.js with custom dataDir.");
+  // If prefs.js doesn't exist, create it with the custom preferences preloaded
+  const initialPrefs = [
+    `user_pref("extensions.zotero.dataDir", "${dataDir.replace(/\\/g, "\\\\")}");`,
+    `user_pref("extensions.autoDisableScopes", 0);`,
+    `user_pref("extensions.startupScanScopes", 15);`
+  ].join("\n") + "\n";
+  writeFileSync(prefsPath, initialPrefs, "utf-8");
+  console.log("[info] Preloaded new prefs.js with custom dataDir and auto-enable preferences.");
 }
 
 const startZotero = `"${zoteroBinPath}" --debugger --purgecaches -profile "${profilePath}"`;

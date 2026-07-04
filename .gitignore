@@ -2,4 +2,12 @@
 node_modules
 package-lock.json
 zotero-cmd.json
+scripts/zotero-cmd.json
 *-ignore.ts
+
+# Zotero Sandbox Dev Folders
+.zotero-dev-profile/
+.zotero-dev-data/
+sources.bib
+build/
+*.xpi
