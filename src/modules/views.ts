@@ -23,18 +23,35 @@ interface GraphLink {
 export default class Views {
   private api: ApiClient;
   private library: LibraryManager;
-  private currentItem: Zotero.Item | null = null;
-  private cachedPapers: { references: PaperMetadata[]; citations: PaperMetadata[]; related: PaperMetadata[] } = {
-    references: [],
-    citations: [],
-    related: []
-  };
+  
+  // Tab-specific states Map to prevent shared singleton contamination
+  private tabStates: Map<number, {
+    currentItem: Zotero.Item;
+    cachedPapers: {
+      references: PaperMetadata[];
+      citations: PaperMetadata[];
+      related: PaperMetadata[];
+    };
+  }> = new Map();
+
+  // Loading lock Map to prevent API request spamming
+  private loadingStates: Map<number, boolean> = new Map();
+
   private activeGraphLoops: Map<string, { loopId: number; win: Window }> = new Map();
   private citationListeners: Map<string, { hover: any; click: any; win: Window; mouseout?: any }> = new Map();
+  private readerListenerId: string | null = null;
 
   constructor() {
     this.api = new ApiClient();
     this.library = new LibraryManager();
+    this.readerListenerId = Zotero.Reader.registerListener("close", (reader: _ZoteroTypes.ReaderInstance) => {
+      this.stopGraphSimulation(reader);
+      this.removeInTextCitationHooks(reader);
+      if (reader.itemID) {
+        this.tabStates.delete(reader.itemID);
+        this.loadingStates.delete(reader.itemID);
+      }
+    });
   }
 
   /**
@@ -101,6 +118,7 @@ export default class Views {
         justify-content: center;
         border-radius: 3px;
         border: 1px solid #ccc;
+        user-select: none;
       }
       .sca-action-btn:hover {
         background-color: #ddd;
@@ -142,6 +160,11 @@ export default class Views {
       ) => {
         if (!panel) return;
         
+        // Prevent duplicate container additions on panel reconstructions
+        if (panel.querySelector(".sca-container")) {
+          return;
+        }
+
         // Ensure stylesheet is loaded in this window
         this.injectStyles(win.document);
 
@@ -185,7 +208,11 @@ export default class Views {
 
         // Bind refresh action
         const refreshBtn = container.querySelector("#sca-refresh-btn") as HTMLButtonElement;
-        refreshBtn.addEventListener("click", () => this.refreshData(panel, reader));
+        refreshBtn.addEventListener("click", () => {
+          this.library.clearCache(); // Force cache refresh
+          this.api.clearCache();     // Force API cache refresh
+          this.refreshData(panel, reader);
+        });
 
         // Bind graph panel toggle
         const graphToggle = container.querySelector("#sca-graph-toggle") as HTMLDivElement;
@@ -204,12 +231,6 @@ export default class Views {
         this.registerSplitButtons(reader);
         this.registerInTextCitationHooks(reader, panel);
 
-        // Auto-cleanup on window unload (memory leak protection)
-        win.addEventListener("unload", () => {
-          this.stopGraphSimulation(reader);
-          this.removeInTextCitationHooks(reader);
-        });
-
         // Initial fetch
         this.refreshData(panel, reader);
       },
@@ -226,9 +247,16 @@ export default class Views {
   private async refreshData(panel: XUL.TabPanel, reader: _ZoteroTypes.ReaderInstance) {
     const itemID = reader.itemID;
     if (!itemID) return;
+    
+    // Prevent request flooding
+    if (this.loadingStates.get(itemID)) return;
+    this.loadingStates.set(itemID, true);
+
     const parentItem = Zotero.Items.get(itemID);
-    if (!parentItem) return;
-    this.currentItem = parentItem;
+    if (!parentItem) {
+      this.loadingStates.set(itemID, false);
+      return;
+    }
 
     const refsList = panel.querySelector("#sca-refs-list") as HTMLDivElement;
     const citsList = panel.querySelector("#sca-cits-list") as HTMLDivElement;
@@ -241,14 +269,24 @@ export default class Views {
     const doi = parentItem.getField("DOI") as string;
     const title = parentItem.getField("title") as string;
 
-    let paperId = await this.api.getPaperId({ doi, title });
+    let paperId: string | null = null;
+    try {
+      paperId = await this.api.getPaperId({ doi, title });
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] getPaperId failed (offline?): " + e);
+    }
+
+    let tabData = {
+      references: [] as PaperMetadata[],
+      citations: [] as PaperMetadata[],
+      related: [] as PaperMetadata[]
+    };
+
     if (!paperId) {
-      // Local fallback parsing
+      // Local fallback parsing (Safe from network failures)
       refsList.innerHTML = "<div style='font-size: 11px; padding: 4px;'>Parsing local PDF...</div>";
       const parsedRefs = await this.parsePdfReferences(reader);
-      this.cachedPapers.references = parsedRefs;
-      this.cachedPapers.citations = [];
-      this.cachedPapers.related = [];
+      tabData.references = parsedRefs;
     } else {
       // API querying
       try {
@@ -257,18 +295,48 @@ export default class Views {
           this.api.getCitations(paperId),
           this.api.getRecommendations(paperId)
         ]);
-        this.cachedPapers = { references: refs, citations: cits, related: related };
+        
+        // Match API references to local bibliography order to fix tooltips and list navigation
+        let orderedRefs = refs;
+        try {
+          const localRefs = await this.parsePdfReferences(reader);
+          if (localRefs.length > 0) {
+            orderedRefs = localRefs.map(local => {
+              const matched = this.matchPaper(local, refs);
+              if (matched) {
+                return {
+                  ...matched,
+                  paperId: local.paperId, // Keep local paperId for consistency
+                  description: local.description // Preserve raw context if needed
+                };
+              }
+              return local; // Fallback to local parsed details if match fails
+            });
+          }
+        } catch (err) {
+          Zotero.debug("[Semantic Citation] Error ordering references: " + err);
+        }
+
+        tabData = { references: orderedRefs, citations: cits, related };
       } catch (e) {
         Zotero.debug("[Semantic Citation] API Fetch error: " + e);
         refsList.innerHTML = "<div style='font-size: 11px; color: red;'>API Query Limit / Error.</div>";
+        this.loadingStates.set(itemID, false);
         return;
       }
     }
 
+    // Save state isolately for this tab
+    this.tabStates.set(itemID, {
+      currentItem: parentItem,
+      cachedPapers: tabData
+    });
+    this.loadingStates.set(itemID, false);
+
     // Populate lists
-    this.populateList(refsList, panel.querySelector("#sca-refs-count")!, this.cachedPapers.references);
-    this.populateList(citsList, panel.querySelector("#sca-cits-count")!, this.cachedPapers.citations);
-    this.populateList(relatedList, panel.querySelector("#sca-related-count")!, this.cachedPapers.related);
+    this.populateList(refsList, panel.querySelector("#sca-refs-count")!, tabData.references, parentItem);
+    this.populateList(citsList, panel.querySelector("#sca-cits-count")!, tabData.citations, parentItem);
+    this.populateList(relatedList, panel.querySelector("#sca-related-count")!, tabData.related, parentItem);
 
     // Refresh active graph if visible
     const graphPanel = panel.querySelector("#sca-graph-panel") as HTMLDivElement;
@@ -281,59 +349,95 @@ export default class Views {
    * Helper to parse references directly from PDF text layer
    */
   private async parsePdfReferences(reader: _ZoteroTypes.ReaderInstance): Promise<PaperMetadata[]> {
-    const PDFViewerApplication = (reader._internalReader._lastView as any)._iframeWindow.PDFViewerApplication;
-    await PDFViewerApplication.pdfLoadingTask.promise;
-    await PDFViewerApplication.pdfViewer.pagesPromise;
+    try {
+      const PDFViewerApplication = (reader?._internalReader?._lastView as any)?._iframeWindow?.PDFViewerApplication;
+      if (!PDFViewerApplication) return [];
+      await PDFViewerApplication.pdfLoadingTask.promise;
+      await PDFViewerApplication.pdfViewer.pagesPromise;
 
-    const pdfDocument = PDFViewerApplication.pdfDocument;
-    const numPages = pdfDocument.numPages;
-    const pagesToScan = Math.min(numPages, 4);
+      const pdfDocument = PDFViewerApplication.pdfDocument;
+      const numPages = pdfDocument.numPages;
+      const prefPages = parseInt(Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.preLoadingPageNum`) as string, 10) || 4;
+      const pagesToScan = Math.min(numPages, prefPages);
 
-    let fullText = "";
-    for (let i = numPages; i > numPages - pagesToScan && i >= 1; i--) {
-      try {
-        const page = await pdfDocument.getPage(i);
-        const textContent = await page.getTextContent();
-        const pageText = textContent.items.map((item: any) => item.str).join(" ");
-        fullText = pageText + "\n" + fullText;
-      } catch (e) {
-        Zotero.debug("[Semantic Citation] Error reading PDF page: " + e);
+      let fullText = "";
+      for (let i = numPages; i > numPages - pagesToScan && i >= 1; i--) {
+        try {
+          const page = await pdfDocument.getPage(i);
+          const textContent = await page.getTextContent();
+          const pageText = textContent.items.map((item: any) => item.str).join(" ");
+          fullText = pageText + "\n" + fullText;
+        } catch (e) {
+          Zotero.debug("[Semantic Citation] Error reading PDF page: " + e);
+        }
       }
-    }
 
-    // Parse reference lists using regex markers
-    const refStart = fullText.search(/(References|Bibliography|参考文献)/i);
-    if (refStart === -1) return [];
+      // Parse reference lists using regex markers (supporting international headers)
+      // Require significant text following it to avoid matching inline mentions
+      const refStart = fullText.search(/(?:^|\n)\s*(References|Bibliography|参考文献|References and Notes|Literature Cited|Works Cited|Références|Literaturverzeichnis|Bibliografía)\s*(?:\n|$)/i);
+      if (refStart === -1) return [];
 
-    const refText = fullText.slice(refStart);
-    const parsed: PaperMetadata[] = [];
-    const entries = refText.split(/(?=\[\d+\]|\(\d+\)|\d+\.\s+[A-Z])/);
+      const refText = fullText.slice(refStart);
+      const parsed: PaperMetadata[] = [];
+      
+      // Split on standard numbered citation styles. Surnames start with capital letters.
+      const entries = refText.split(/(?=\[\d+\]|\(\d+\)|\d+\.\s+[A-Z])/);
 
-    entries.slice(1).forEach((entry, idx) => {
-      const cleanText = entry.replace(/[\n\r]/g, " ").trim();
-      if (cleanText.length < 20) return;
+      entries.slice(1).forEach((entry, idx) => {
+        const cleanText = entry.replace(/[\n\r]/g, " ").trim();
+        if (cleanText.length < 20) return;
 
-      // Extract year, authors, title
-      const yearMatch = cleanText.match(/\b(19|20)\d{2}\b/);
-      const year = yearMatch ? parseInt(yearMatch[0], 10) : undefined;
-      const title = cleanText.substring(0, 80) + "...";
+        // Extract year, authors, title
+        const yearMatch = cleanText.match(/\b(19|20)\d{2}\b/);
+        const year = yearMatch ? parseInt(yearMatch[0], 10) : undefined;
+        
+        // Strip out numbered headers like '[1]', '1.' to make title queryable
+        let cleanTitle = cleanText.replace(/^(\[\d+\]|\(\d+\)|\d+\.)\s*/, "");
+        
+        // Attempt to isolate the paper title (usually follows the year or author names)
+        const titleMatch = cleanTitle.match(/(?:19|20)\d{2}\)?\.\s*(.+?)(?:\.|\?|:|$)/);
+        if (titleMatch && titleMatch[1] && titleMatch[1].trim().length > 10) {
+          cleanTitle = titleMatch[1].trim();
+        } else {
+          // Strip first segment if it looks like authors
+          cleanTitle = cleanTitle.replace(/^[^.?!]+?(?:\.\s*|\?\s*|:\s*)/, "");
+        }
+        const title = cleanTitle.substring(0, 120).trim() || "Untitled Paper";
 
-      parsed.push({
-        paperId: `local-${idx}`,
-        title: title,
-        year: year,
-        authors: ["Unknown Author"],
-        description: cleanText
+        // Try to extract DOI and arXiv identifiers using regex
+        const doiMatch = cleanText.match(/\b(10\.\d{4,9}\/[-._;()/:a-z0-9]+)/i);
+        const doi = doiMatch ? doiMatch[1].replace(/[,.;]$/, "") : undefined;
+
+        const arxivMatch = cleanText.match(/\b(arxiv:)?(\d{4}\.\d{4,5})\b/i);
+        const arxiv = arxivMatch ? arxivMatch[2] : undefined;
+
+        parsed.push({
+          paperId: `local-${idx}`,
+          title: title,
+          year: year,
+          authors: ["Unknown Author"],
+          description: cleanText,
+          doi,
+          arxiv
+        });
       });
-    });
 
-    return parsed;
+      return parsed;
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] parsePdfReferences failed: " + e);
+      return [];
+    }
   }
 
   /**
    * Helper to populate standard list subsections with year-based colors and opacities
    */
-  private async populateList(listDiv: HTMLDivElement, countSpan: HTMLElement, papers: PaperMetadata[]) {
+  private async populateList(
+    listDiv: HTMLDivElement, 
+    countSpan: HTMLElement, 
+    papers: PaperMetadata[],
+    parentItem: Zotero.Item
+  ) {
     listDiv.innerHTML = "";
     countSpan.textContent = `(${papers.length})`;
     
@@ -342,18 +446,25 @@ export default class Views {
       return;
     }
 
+    // Close floating tooltips when scrolling the panel to prevent orphaned popups
+    listDiv.addEventListener("scroll", () => {
+      const tooltips = listDiv.ownerDocument.querySelectorAll(".sca-tooltip");
+      tooltips.forEach(t => t.remove());
+    });
+
     for (const paper of papers) {
-      const row = document.createElementNS("http://www.w3.org/1999/xhtml", "div") as HTMLDivElement;
+      const row = listDiv.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "div") as HTMLDivElement;
       row.className = "sca-paper-row";
 
       // Match item locally
-      const localItem = await this.library.searchLibraryItem({
+      let localItem = await this.library.searchLibraryItem({
         doi: paper.doi,
         arxiv: paper.arxiv,
         title: paper.title
       });
 
-      const inLibrary = localItem !== null;
+      let inLibrary = localItem !== null;
+      let isRelated = inLibrary && localItem ? this.library.isRelated(parentItem, localItem) : false;
 
       // Interpolate colors based on year
       const currentYear = new Date().getFullYear();
@@ -382,43 +493,77 @@ export default class Views {
 
       row.innerHTML = `
         <span class="sca-paper-title" style="color: ${itemColor};" title="${paper.title}">${cleanTitle}</span>
-        <span class="sca-action-btn" id="sca-act-${paper.paperId}">${inLibrary ? "-" : "+"}</span>
+        <span class="sca-action-btn" id="sca-act-${paper.paperId}">${isRelated ? "-" : "+"}</span>
       `;
 
       listDiv.appendChild(row);
 
-      // Handle hover tooltip card
+      // Handle click on title (Focus library item or Launch external URL)
       const titleSpan = row.querySelector(".sca-paper-title") as HTMLSpanElement;
+      titleSpan.addEventListener("click", () => {
+        if (inLibrary && localItem) {
+          const win = Zotero.getActiveWindow();
+          if (win && (win as any).ZoteroPane) {
+            (win as any).ZoteroPane.selectItem(localItem.id);
+          }
+        } else if (paper.url) {
+          Zotero.launchURL(paper.url);
+        }
+      });
+
+      // Handle hover tooltip card
       this.bindTooltipCard(titleSpan, paper, inLibrary);
 
       // Handle action click
       const actBtn = row.querySelector(`#sca-act-${paper.paperId}`) as HTMLSpanElement;
       actBtn.addEventListener("click", async () => {
-        if (inLibrary) {
+        if (isRelated) {
           // Remove relation
-          if (this.currentItem && localItem) {
-            await this.library.unlinkBidirectionalRelations(this.currentItem, localItem);
+          if (parentItem && localItem) {
+            await this.library.unlinkBidirectionalRelations(parentItem, localItem);
             actBtn.textContent = "+";
+            isRelated = false;
             row.style.opacity = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.notInLibraryOpacity`) as string;
           }
         } else {
-          // Add/Import item
-          actBtn.textContent = "Loading...";
-          try {
-            let imported = null;
-            if (paper.doi) {
-              imported = await this.library.createItemFromIdentifiers({ DOI: paper.doi }, this.currentItem ? this.currentItem.getCollections() : []);
-            }
-            if (imported && this.currentItem) {
-              await this.library.linkBidirectionalRelations(this.currentItem, imported);
-              actBtn.textContent = "-";
-              row.style.opacity = "1";
-            } else {
+          if (inLibrary && localItem) {
+            // Link existing item
+            await this.library.linkBidirectionalRelations(parentItem, localItem);
+            actBtn.textContent = "-";
+            isRelated = true;
+            row.style.opacity = "1";
+          } else {
+            // Import and link item
+            actBtn.textContent = "Loading...";
+            try {
+              let imported: Zotero.Item | null = null;
+              if (paper.doi) {
+                imported = await this.library.createItemFromIdentifiers(
+                  { DOI: paper.doi }, 
+                  parentItem ? parentItem.getCollections() : [],
+                  parentItem ? parentItem.libraryID : undefined // Pass group library constraints
+                );
+              } else if (paper.arxiv) {
+                imported = await this.library.createItemFromIdentifiers(
+                  { arXiv: paper.arxiv }, 
+                  parentItem ? parentItem.getCollections() : [],
+                  parentItem ? parentItem.libraryID : undefined
+                );
+              }
+              if (imported && parentItem) {
+                await this.library.linkBidirectionalRelations(parentItem, imported);
+                actBtn.textContent = "-";
+                inLibrary = true;
+                isRelated = true;
+                localItem = imported;
+                row.style.opacity = "1";
+              } else {
+                actBtn.textContent = "+";
+              }
+            } catch (err) {
+              Zotero.debug("[Semantic Citation] Import error: " + err);
               actBtn.textContent = "+";
             }
-          } catch (err) {
-            Zotero.debug("[Semantic Citation] Import error: " + err);
-            actBtn.textContent = "+";
           }
         }
       });
@@ -438,8 +583,15 @@ export default class Views {
   }
 
   private parseHex(hex: string) {
-    const clean = hex.replace("#", "");
+    let clean = (hex || "#888888").replace("#", "").trim();
+    // Support 3-digit shorthand values
+    if (clean.length === 3) {
+      clean = clean.split("").map(c => c + c).join("");
+    }
     const num = parseInt(clean, 16);
+    if (isNaN(num)) {
+      return { r: 136, g: 136, b: 136 }; // Safe grey fallback
+    }
     return {
       r: (num >> 16) & 255,
       g: (num >> 8) & 255,
@@ -477,9 +629,15 @@ export default class Views {
 
         doc.documentElement.appendChild(tooltip);
         
-        // Position relative to hovered element using correct window scroll
+        // Prevent off-screen placement
         const rect = element.getBoundingClientRect();
-        tooltip.style.left = `${rect.left + win.scrollX}px`;
+        const tooltipWidth = 320;
+        let left = rect.left + win.scrollX;
+        if (left + tooltipWidth > win.innerWidth) {
+          left = Math.max(10, win.innerWidth - tooltipWidth - 10);
+        }
+
+        tooltip.style.left = `${left}px`;
         tooltip.style.top = `${rect.bottom + win.scrollY + 5}px`;
       }, waitTime);
     });
@@ -538,6 +696,12 @@ export default class Views {
       await Zotero.Promise.delay(50);
     }
 
+    const readerID = reader.itemID!.toString();
+    this.removeInTextCitationHooks(reader); // Clear old hooks before binding
+
+    // Inject styles context into reader iframe document
+    this.injectStyles(_win.document);
+
     let tooltip: HTMLDivElement | null = null;
     let timer: number | null = null;
     let currentHoveredTarget: HTMLElement | null = null;
@@ -553,7 +717,8 @@ export default class Views {
         const idxMatch = href.match(/\d+/);
         if (idxMatch) {
           const idx = parseInt(idxMatch[0], 10) - 1;
-          const paper = this.cachedPapers.references[idx];
+          const state = this.tabStates.get(reader.itemID!);
+          const paper = state?.cachedPapers.references[idx];
           if (paper && Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.hoverLink`)) {
             const waitTime = parseInt(Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.showTipAfterMillisecond`) as string, 10) || 200;
             if (timer) _win.clearTimeout(timer);
@@ -584,11 +749,13 @@ export default class Views {
     const mouseOutListener = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       if (target.tagName === "A" && target.getAttribute("href")?.startsWith("#")) {
-        currentHoveredTarget = null;
-        if (timer) _win.clearTimeout(timer);
-        if (tooltip) {
-          tooltip.remove();
-          tooltip = null;
+        if (currentHoveredTarget === target) {
+          currentHoveredTarget = null;
+          if (timer) _win.clearTimeout(timer);
+          if (tooltip) {
+            tooltip.remove();
+            tooltip = null;
+          }
         }
       }
     };
@@ -601,12 +768,17 @@ export default class Views {
           event.preventDefault();
           event.stopPropagation();
           
-          const cmd = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.clickLink.cmd`) as string;
-          await reader.menuCmd(cmd as any);
+          // Verify active split state to prevent toggling off view (causes hangs)
+          const hasSecondView = !!(_win.secondViewIframeWindow || _win.wrappedJSObject?.secondViewIframeWindow);
+          if (!hasSecondView) {
+            const cmd = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.clickLink.cmd`) as string;
+            await reader.menuCmd(cmd as any);
+          }
           
           let secondWin: any;
+          let clickRetries = 0;
           while (!(secondWin = (_win.secondViewIframeWindow || _win.wrappedJSObject?.secondViewIframeWindow))) {
-            if (!Zotero.Reader.getByTabID(reader.tabID)) return;
+            if (clickRetries++ > 100 || !Zotero.Reader.getByTabID(reader.tabID)) return;
             await Zotero.Promise.delay(50);
           }
           
@@ -622,7 +794,7 @@ export default class Views {
     _win.document.addEventListener("mouseout", mouseOutListener);
     _win.document.addEventListener("click", clickListener);
 
-    this.citationListeners.set(reader.itemID!.toString(), {
+    this.citationListeners.set(readerID, {
       hover: hoverListener,
       click: clickListener,
       win: _win,
@@ -658,25 +830,34 @@ export default class Views {
     if (!svg) return;
     svg.innerHTML = "";
 
+    const state = this.tabStates.get(reader.itemID!);
+    if (!state) return;
+    const currentItem = state.currentItem;
+    const cachedPapers = state.cachedPapers;
+
     const mode = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.graphMode`) as string;
     const width = svg.clientWidth || 250;
     const height = svg.clientHeight || 250;
 
     // Filter nodes based on selected graph mode
     const rawNodes: PaperMetadata[] = [
-      ...(this.currentItem ? [{ paperId: "root", title: this.currentItem.getField("title"), year: parseInt(this.currentItem.getField("year"), 10) || new Date().getFullYear(), authors: [] } as any] : []),
-      ...this.cachedPapers.references,
-      ...this.cachedPapers.citations,
-      ...this.cachedPapers.related
+      ...(currentItem ? [{ paperId: "root", title: currentItem.getField("title"), year: parseInt(currentItem.getField("year"), 10) || new Date().getFullYear(), authors: [] } as any] : []),
+      ...cachedPapers.references,
+      ...cachedPapers.citations,
+      ...cachedPapers.related
     ];
 
     const nodesMap: Map<string, GraphNode> = new Map();
     const links: GraphLink[] = [];
 
-    // Deduplicate nodes asynchronously (Race protection)
-    await Promise.all(rawNodes.map(async (paper) => {
-      if (nodesMap.has(paper.paperId)) return;
+    // Deduplicate nodes synchronously first to prevent async races
+    const uniquePapers = Array.from(new Map(rawNodes.map(p => [p.paperId, p])).values());
 
+    // Register a pending animation loop entry to prevent race condition during async search
+    const win = panel.ownerDocument?.defaultView || window;
+    this.activeGraphLoops.set(readerID, { loopId: -1, win });
+
+    await Promise.all(uniquePapers.map(async (paper) => {
       const localItem = await this.library.searchLibraryItem({
         doi: paper.doi,
         arxiv: paper.arxiv,
@@ -717,6 +898,11 @@ export default class Views {
       });
     }));
 
+    // Exit if the simulation was stopped during the async search
+    if (!this.activeGraphLoops.has(readerID)) {
+      return;
+    }
+
     // Build edges (Link nodes to central root node)
     nodesMap.forEach((node) => {
       if (node.id !== "root" && nodesMap.has("root")) {
@@ -725,7 +911,6 @@ export default class Views {
     });
 
     const nodes = Array.from(nodesMap.values());
-    const win = panel.ownerDocument?.defaultView || window;
     const doc = panel.ownerDocument || win.document;
 
     // Create SVG elements
@@ -748,6 +933,7 @@ export default class Views {
       circle.style.opacity = node.inLibrary ? "1.0" : "0.5";
       circle.style.cursor = "pointer";
       
+      // Fix: Create tooltip <title> in SVG namespace (allows hovers to render)
       const title = doc.createElementNS("http://www.w3.org/2000/svg", "title");
       title.textContent = `${node.title} (${node.year || "N/A"})`;
       circle.appendChild(title);
@@ -755,13 +941,21 @@ export default class Views {
       return nodeGroup.appendChild(circle);
     });
 
-    // Run simple verlet force simulation loop on correct window context
+    // Run simple verlet force simulation loop on correct window context with cooling
+    let alpha = 1.0;
     const stepSimulation = () => {
+      // Cooldown after layout stabilizes
+      if (alpha < 0.05) {
+        this.activeGraphLoops.delete(readerID);
+        return;
+      }
+      alpha *= 0.98;
+
       const k = 0.04;
       const rep = 160;
       const damp = 0.85;
 
-      // Charge repulsion
+      // Charge repulsion (stabilized with softening factor offset to prevent division-by-zero)
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const n1 = nodes[i];
@@ -770,7 +964,7 @@ export default class Views {
           const dy = n2.y - n1.y;
           const dist = Math.sqrt(dx * dx + dy * dy) || 1;
           if (dist < 120) {
-            const force = rep / (dist * dist);
+            const force = rep / (dist * dist + 100);
             const fx = (dx / dist) * force;
             const fy = (dy / dist) * force;
             n1.vx -= fx;
@@ -803,13 +997,21 @@ export default class Views {
       const cx = width / 2;
       const cy = height / 2;
       nodes.forEach((node, idx) => {
-        node.vx += (cx - node.x) * 0.015;
-        node.vy += (cy - node.y) * 0.015;
+        if (node.id === "root") {
+          // Pin central root node
+          node.x = cx;
+          node.y = cy;
+          node.vx = 0;
+          node.vy = 0;
+        } else {
+          node.vx += (cx - node.x) * 0.015;
+          node.vy += (cy - node.y) * 0.015;
 
-        node.x += node.vx;
-        node.y += node.vy;
-        node.vx *= damp;
-        node.vy *= damp;
+          node.x += node.vx;
+          node.y += node.vy;
+          node.vx *= damp;
+          node.vy *= damp;
+        }
 
         // Apply SVG bounds
         node.x = Math.max(10, Math.min(width - 10, node.x));
@@ -849,13 +1051,20 @@ export default class Views {
   }
 
   /**
-   * Called during bootstrap shutdown to clean up all active listeners and animation loops
+   * Called during bootstrap shutdown to clean up all active listeners and UI buttons
    */
   public onShutdown() {
+    if (this.readerListenerId) {
+      Zotero.Reader.unregisterListener(this.readerListenerId);
+      this.readerListenerId = null;
+    }
+
     // Cancel all animation simulation loops
     for (const [readerID, entry] of this.activeGraphLoops.entries()) {
       try {
-        entry.win.cancelAnimationFrame(entry.loopId);
+        if (entry.loopId !== -1) {
+          entry.win.cancelAnimationFrame(entry.loopId);
+        }
       } catch (e) {
         // Ignore
       }
@@ -875,5 +1084,58 @@ export default class Views {
       }
     }
     this.citationListeners.clear();
+
+    // Clean up split buttons and injected styles from open reader windows
+    try {
+      const readers = Zotero.Reader.getReaders();
+      for (const reader of readers) {
+        const _win = (reader._iframeWindow as any)?.wrappedJSObject;
+        if (_win) {
+          const container = _win.document.getElementById("sca-split-horizontally")?.parentElement;
+          if (container) {
+            container.remove();
+          }
+          const styleEl = _win.document.getElementById("semantic-citation-assistant-styles");
+          if (styleEl) {
+            styleEl.remove();
+          }
+        }
+      }
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error removing split buttons or styles on shutdown: " + e);
+    }
+
+    // Clear state caches
+    this.tabStates.clear();
+    this.loadingStates.clear();
+  }
+
+  /**
+   * Fuzzy matches a locally parsed reference against the list of API reference items
+   */
+  private matchPaper(local: PaperMetadata, apiPapers: PaperMetadata[]): PaperMetadata | null {
+    if (local.doi) {
+      const doi = local.doi.toLowerCase().trim();
+      const match = apiPapers.find(p => p.doi?.toLowerCase().trim() === doi);
+      if (match) return match;
+    }
+    if (local.arxiv) {
+      const arxiv = local.arxiv.toLowerCase().trim();
+      const match = apiPapers.find(p => p.arxiv?.toLowerCase().trim() === arxiv);
+      if (match) return match;
+    }
+    
+    // Fallback to title overlap match
+    const cleanStr = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const cleanLocal = cleanStr(local.title.replace(/\.\.\.$/, "")); // strip trailing dots
+    if (cleanLocal.length < 10) return null;
+
+    for (const paper of apiPapers) {
+      const cleanApi = cleanStr(paper.title);
+      if (cleanApi.includes(cleanLocal) || cleanLocal.includes(cleanApi)) {
+        return paper;
+      }
+    }
+    return null;
   }
 }

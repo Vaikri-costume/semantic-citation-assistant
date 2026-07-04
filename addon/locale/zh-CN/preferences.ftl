@@ -61,3 +61,13 @@ caption-match = 匹配
 notInLibraryOpacity-start = 匹配本地条目，并且以透明度
 notInLibraryOpacity-end = 显示不在我的文库的条目
 
+caption-assistant-settings = Semantic Citation Assistant 设置
+apiKey-label = Semantic Scholar API 密钥:
+graphMode-label = 引文网络图模式:
+showTipAfter-label = 悬停显示浮窗延迟:
+showTipAfter-unit = 毫秒
+colorRanges-label = 渐变色插值范围:
+colorInLibrary-label = 已在文库 (最新到最旧):
+colorNotInLibrary-label = 未在文库 (最新到最旧):
+colorRange-separator = 到
+

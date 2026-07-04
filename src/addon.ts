@@ -1,5 +1,6 @@
 import { ColumnOptions } from "zotero-plugin-toolkit/dist/helpers/virtualizedTable";
 import { DialogHelper } from "zotero-plugin-toolkit/dist/helpers/dialog";
+import ZoteroToolkit from "zotero-plugin-toolkit";
 import hooks from "./hooks";
 import { createZToolkit } from "./utils/ztoolkit";
 
@@ -8,7 +9,7 @@ class Addon {
     alive: boolean;
     // Env type, see build.js
     env: "development" | "production";
-    ztoolkit: ZToolkit;
+    ztoolkit: ZoteroToolkit;
     locale?: {
       current: any;
       default?: any;

@@ -1,10 +1,2 @@
 semanticcitationassistant-prefs-label = Reference
 semanticcitationassistant-tabpanel-reader-tab-label = Riferimenti
-semanticcitationassistant-relatedbox-number-label = riferimenti:
-semanticcitationassistant-relatedbox-refresh-label = Aggiorna
-semanticcitationassistant-relatedbox-search-placeholder = Cerca riferimenti
-semanticcitationassistant-readpaper-tip = ReadPaper è una piattaforma di lettura di articoli accademici che copre quasi 200 milioni di articoli, 270 milioni di autori e quasi 30.000 università e istituti di ricerca, coprendo quasi tutte le discipline umane. La ricerca scientifica è inseparabile dagli articoli. Come leggere e comprendere gli articoli è un argomento enorme. La nostra missione è: "Fare in modo che non ci siano articoli difficili da leggere nel mondo".
-semanticcitationassistant-cnki-tip = Piattaforma di rete per la scoperta della conoscenza CNKI: fornisce servizi unificati di ricerca, navigazione, lettura online e download di letteratura accademica cinese, letteratura straniera, tesi di laurea, giornali, conferenze, annuari, libri di consultazione, ecc., per lettori in patria e all'estero.
-semanticcitationassistant-cnki-downloads = Download CNKI
-semanticcitationassistant-cnki-configure-msg = Configura l'account e la password di CNKI Study e riprova
-semanticcitationassistant-copy-all-references = Copia tutti i riferimenti

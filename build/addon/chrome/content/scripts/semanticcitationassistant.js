@@ -6213,15 +6213,19 @@ If you do not know what it is, please click Cancel to deny.`);
   }
   function _getString(localeString, options = {}) {
     const localStringWithPrefix = `${config.addonRef}-${localeString}`;
+    if (!addon.data.locale?.current) {
+      return localStringWithPrefix;
+    }
     const { branch, args } = options;
-    const pattern = addon.data.locale?.current.formatMessagesSync([
+    const pattern = addon.data.locale.current.formatMessagesSync([
       { id: localStringWithPrefix, args }
     ])[0];
     if (!pattern) {
       return localStringWithPrefix;
     }
     if (branch && pattern.attributes) {
-      return pattern.attributes[branch] || localStringWithPrefix;
+      const attr = pattern.attributes.find((a) => a.name === branch);
+      return attr ? attr.value : localStringWithPrefix;
     } else {
       return pattern.value || localStringWithPrefix;
     }
@@ -6257,9 +6261,14 @@ If you do not know what it is, please click Cancel to deny.`);
        * Record api response
        */
       this.cache = {};
+      this.cacheKeys = [];
+    }
+    clearCache() {
+      this.cache = {};
+      this.cacheKeys = [];
     }
     async get(url, responseType = "json", headers = {}) {
-      const k = JSON.stringify(arguments);
+      const k = JSON.stringify({ method: "GET", url, headers });
       if (this.cache[k]) {
         return this.cache[k];
       }
@@ -6269,39 +6278,56 @@ If you do not know what it is, please click Cancel to deny.`);
         {
           responseType,
           headers,
-          credentials: "include"
+          credentials: "include",
+          timeout: 1e4
         }
       );
       if (res.status == 200) {
+        if (this.cacheKeys.length >= 200) {
+          const oldest = this.cacheKeys.shift();
+          if (oldest)
+            delete this.cache[oldest];
+        }
+        this.cacheKeys.push(k);
         this.cache[k] = res.response;
         return res.response;
       } else {
         ztoolkit.log(`get ${url} error`, res);
+        throw new Error(`GET request failed with status ${res.status}`);
       }
     }
-    async post(url, body = {}, responseType = "json") {
-      const k = JSON.stringify(arguments);
+    async post(url, body = {}, responseType = "json", headers = {}) {
+      const k = JSON.stringify({ method: "POST", url, body, headers });
       if (this.cache[k]) {
         return this.cache[k];
       }
+      const requestHeaders = Object.assign(
+        { "Content-Type": "application/json" },
+        headers
+      );
       let res = await Zotero.HTTP.request(
         "POST",
         url,
-        Object.assign({
-          responseType
-        }, Object.keys(body).length > 0 ? {
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify(body)
-          // credentials: "include"
-        } : {})
+        {
+          responseType,
+          headers: requestHeaders,
+          body: JSON.stringify(body),
+          credentials: "include",
+          timeout: 1e4
+        }
       );
       if (res.status == 200) {
+        if (this.cacheKeys.length >= 200) {
+          const oldest = this.cacheKeys.shift();
+          if (oldest)
+            delete this.cache[oldest];
+        }
+        this.cacheKeys.push(k);
         this.cache[k] = res.response;
         return res.response;
       } else {
         ztoolkit.log(`post ${url} error`, res);
+        throw new Error(`POST request failed with status ${res.status}`);
       }
     }
   };
@@ -6310,6 +6336,9 @@ If you do not know what it is, please click Cancel to deny.`);
   var ApiClient = class {
     constructor() {
       this.requests = new Requests();
+    }
+    clearCache() {
+      this.requests.clearCache();
     }
     /**
      * Helper to construct auth headers with custom Semantic Scholar API key
@@ -6334,6 +6363,10 @@ If you do not know what it is, please click Cancel to deny.`);
     async getPaperId(identifiers) {
       if (identifiers.doi) {
         let cleanDoi = identifiers.doi.trim();
+        try {
+          cleanDoi = decodeURIComponent(cleanDoi);
+        } catch (e) {
+        }
         cleanDoi = cleanDoi.replace(/^(https?:\/\/)?(dx\.)?doi\.org\//i, "");
         cleanDoi = cleanDoi.replace(/^doi:/i, "").trim();
         if (cleanDoi.length > 0) {
@@ -6342,17 +6375,26 @@ If you do not know what it is, please click Cancel to deny.`);
       }
       if (identifiers.arxiv) {
         let cleanArxiv = identifiers.arxiv.trim();
-        cleanArxiv = cleanArxiv.replace(/^(https?:\/\/)?arxiv\.org\/(abs|pdf)\//i, "");
+        try {
+          cleanArxiv = decodeURIComponent(cleanArxiv);
+        } catch (e) {
+        }
+        cleanArxiv = cleanArxiv.replace(/^(https?:\/\/)?arxiv\.org\/(abs|pdf|html)\//i, "");
         cleanArxiv = cleanArxiv.replace(/^arxiv:/i, "").trim();
+        cleanArxiv = cleanArxiv.replace(/v\d+$/i, "");
         if (cleanArxiv.length > 0) {
           return `ARXIV:${cleanArxiv}`;
         }
       }
       if (identifiers.title) {
-        const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(identifiers.title)}&limit=1`;
-        const response = await this.requests.get(searchUrl, "json", this.getHeaders());
-        if (response && response.data && response.data.length > 0) {
-          return response.data[0].paperId;
+        try {
+          const searchUrl = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(identifiers.title)}&limit=1&fields=paperId`;
+          const response = await this.requests.get(searchUrl, "json", this.getHeaders());
+          if (response && response.data && response.data.length > 0) {
+            return response.data[0].paperId;
+          }
+        } catch (e) {
+          Zotero.debug("[Semantic Citation] Error searching paper ID by title: " + e);
         }
       }
       return null;
@@ -6361,54 +6403,74 @@ If you do not know what it is, please click Cancel to deny.`);
      * Fetches detailed paper metadata
      */
     async getPaperMetadata(paperId) {
-      const fields = "title,authors,abstract,year,venue,externalIds,citationCount,referenceCount";
-      const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}?fields=${fields}`;
-      const response = await this.requests.get(url, "json", this.getHeaders());
-      if (!response)
+      try {
+        const fields = "title,authors,abstract,year,venue,externalIds,citationCount,referenceCount";
+        const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}?fields=${fields}`;
+        const response = await this.requests.get(url, "json", this.getHeaders());
+        if (!response)
+          return null;
+        return this.parsePaper(response);
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error fetching paper metadata: " + e);
         return null;
-      return this.parsePaper(response);
+      }
     }
     /**
      * Fetches papers cited by the given paper (References)
      */
     async getReferences(paperId, limit = 50) {
-      const fields = "citedPaper.title,citedPaper.authors,citedPaper.abstract,citedPaper.year,citedPaper.venue,citedPaper.externalIds,citedPaper.citationCount,citedPaper.referenceCount";
-      const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/references?fields=${fields}&limit=${limit}`;
-      const response = await this.requests.get(url, "json", this.getHeaders());
-      if (!response || !response.data)
+      try {
+        const fields = "citedPaper.title,citedPaper.authors,citedPaper.abstract,citedPaper.year,citedPaper.venue,citedPaper.externalIds,citedPaper.citationCount,citedPaper.referenceCount";
+        const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/references?fields=${fields}&limit=${limit}`;
+        const response = await this.requests.get(url, "json", this.getHeaders());
+        if (!response || !response.data)
+          return [];
+        return response.data.map((item) => item.citedPaper ? this.parsePaper(item.citedPaper) : null).filter((p) => p !== null);
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error fetching references: " + e);
         return [];
-      return response.data.map((item) => item.citedPaper ? this.parsePaper(item.citedPaper) : null).filter((p) => p !== null);
+      }
     }
     /**
      * Fetches papers citing the given paper (Citations)
      */
     async getCitations(paperId, limit = 50) {
-      const fields = "citingPaper.title,citingPaper.authors,citingPaper.abstract,citingPaper.year,citingPaper.venue,citingPaper.externalIds,citingPaper.citationCount,citingPaper.referenceCount,contexts,intents";
-      const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/citations?fields=${fields}&limit=${limit}`;
-      const response = await this.requests.get(url, "json", this.getHeaders());
-      if (!response || !response.data)
+      try {
+        const fields = "citingPaper.title,citingPaper.authors,citingPaper.abstract,citingPaper.year,citingPaper.venue,citingPaper.externalIds,citingPaper.citationCount,citingPaper.referenceCount,contexts,intents";
+        const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/citations?fields=${fields}&limit=${limit}`;
+        const response = await this.requests.get(url, "json", this.getHeaders());
+        if (!response || !response.data)
+          return [];
+        return response.data.map((item) => {
+          if (!item.citingPaper)
+            return null;
+          const paper = this.parsePaper(item.citingPaper);
+          if (item.contexts && item.contexts.length > 0) {
+            const intentStr = item.intents && item.intents.length > 0 ? ` [${item.intents[0]}]` : "";
+            paper.description = `"${item.contexts[0]}"${intentStr}`;
+          }
+          return paper;
+        }).filter((p) => p !== null);
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error fetching citations: " + e);
         return [];
-      return response.data.map((item) => {
-        if (!item.citingPaper)
-          return null;
-        const paper = this.parsePaper(item.citingPaper);
-        if (item.contexts && item.contexts.length > 0) {
-          const intentStr = item.intents && item.intents.length > 0 ? ` [${item.intents[0]}]` : "";
-          paper.description = `"${item.contexts[0]}"${intentStr}`;
-        }
-        return paper;
-      }).filter((p) => p !== null);
+      }
     }
     /**
      * Fetches similar recommended papers (Related)
      */
     async getRecommendations(paperId, limit = 20) {
-      const fields = "title,authors,abstract,year,venue,externalIds,citationCount,referenceCount";
-      const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/recommendations?fields=${fields}&limit=${limit}`;
-      const response = await this.requests.get(url, "json", this.getHeaders());
-      if (!response || !response.data)
+      try {
+        const fields = "title,authors,abstract,year,venue,externalIds,citationCount,referenceCount";
+        const url = `https://api.semanticscholar.org/graph/v1/paper/${paperId}/recommendations?fields=${fields}&limit=${limit}`;
+        const response = await this.requests.get(url, "json", this.getHeaders());
+        if (!response || !response.data)
+          return [];
+        return response.data.map((item) => this.parsePaper(item)).filter((p) => p !== null);
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error fetching recommendations: " + e);
         return [];
-      return response.data.map((item) => this.parsePaper(item)).filter((p) => p !== null);
+      }
     }
     /**
      * Parser mapper helper
@@ -6426,7 +6488,7 @@ If you do not know what it is, please click Cancel to deny.`);
         url = `https://arxiv.org/abs/${ext.ArXiv}`;
       }
       return {
-        paperId: raw.paperId,
+        paperId: raw.paperId || "",
         title: raw.title || "Untitled Paper",
         year: typeof raw.year === "number" ? raw.year : void 0,
         authors,
@@ -6445,6 +6507,9 @@ If you do not know what it is, please click Cancel to deny.`);
   var LibraryManager = class {
     constructor() {
       this.cache = /* @__PURE__ */ new Map();
+    }
+    clearCache() {
+      this.cache.clear();
     }
     /**
      * Search Zotero library for an item matching DOI, arXiv, or title
@@ -6470,7 +6535,15 @@ If you do not know what it is, please click Cancel to deny.`);
         const s = new Zotero.Search();
         s.addCondition("url", "contains", arxiv);
         const ids = await s.search();
-        const items = await this.filterRegularItems(ids);
+        let items = await this.filterRegularItems(ids);
+        if (items.length > 0) {
+          this.cache.set(cacheKey, items[0]);
+          return items[0];
+        }
+        const sExtra = new Zotero.Search();
+        sExtra.addCondition("extra", "contains", arxiv);
+        const idsExtra = await sExtra.search();
+        items = await this.filterRegularItems(idsExtra);
         if (items.length > 0) {
           this.cache.set(cacheKey, items[0]);
           return items[0];
@@ -6499,27 +6572,27 @@ If you do not know what it is, please click Cancel to deny.`);
       return null;
     }
     /**
-     * Helper to filter out attachments, notes, and keep regular library items
+     * Helper to filter regular library items
      */
     async filterRegularItems(ids) {
       if (!ids || ids.length === 0)
         return [];
       const items = await Zotero.Items.getAsync(ids);
       return items.filter((item) => {
-        return item && !item.itemType.startsWith("attachment") && item.itemType !== "note" && item.isRegularItem();
+        return item && item.isRegularItem();
       });
     }
     /**
      * Imports an item into Zotero via DOI/arXiv search translation
      */
-    async createItemFromIdentifiers(identifiers, collections) {
+    async createItemFromIdentifiers(identifiers, collections, libraryID) {
       const translate = new Zotero.Translate.Search();
       translate.setIdentifier(identifiers);
       const translators = await translate.getTranslators();
       if (!translators || translators.length === 0) {
         throw new Error("No translator found for identifiers: " + JSON.stringify(identifiers));
       }
-      translate.setTranslator(translators);
+      translate.setTranslator(translators[0]);
       if (collections && collections.length > 0) {
         const collection = await Zotero.Collections.getAsync(collections[0]);
         if (collection) {
@@ -6527,14 +6600,16 @@ If you do not know what it is, please click Cancel to deny.`);
         }
       }
       const win = Zotero.getActiveWindow();
-      const ZoteroPane = win?.ZoteroPane;
-      const libraryID = ZoteroPane ? ZoteroPane.getSelectedLibraryID() : 1;
+      const ZoteroPane = win && win.ZoteroPane;
+      const finalLibraryID = typeof libraryID === "number" ? libraryID : ZoteroPane ? ZoteroPane.getSelectedLibraryID() : Zotero.Libraries.userLibraryID;
       const imported = [];
       translate.setHandler("itemDone", (translateObj, item) => {
-        imported.push(item);
+        if (item) {
+          imported.push(item);
+        }
       });
       await translate.translate({
-        libraryID,
+        libraryID: finalLibraryID,
         saveAttachments: true
       });
       if (imported.length > 0) {
@@ -6543,26 +6618,47 @@ If you do not know what it is, please click Cancel to deny.`);
       return null;
     }
     /**
-     * Connects two Zotero items bidirectionally
+     * Connects two Zotero items bidirectionally inside a SQLite transaction
      */
     async linkBidirectionalRelations(itemA, itemB) {
       if (!itemA || !itemB)
         return;
-      itemA.addRelatedItem(itemB);
-      itemB.addRelatedItem(itemA);
-      await itemA.saveTx();
-      await itemB.saveTx();
+      if (itemA.libraryID !== itemB.libraryID) {
+        Zotero.debug("[Semantic Citation] Cannot link items across different libraries.");
+        throw new Error("Cannot link items across different libraries.");
+      }
+      const uriA = Zotero.URI.getItemURI(itemA);
+      const uriB = Zotero.URI.getItemURI(itemB);
+      if (itemA.relatedItems.includes(uriB) && itemB.relatedItems.includes(uriA)) {
+        return;
+      }
+      await Zotero.DB.executeTransaction(async () => {
+        itemA.addRelatedItem(itemB);
+        itemB.addRelatedItem(itemA);
+        await itemA.save();
+        await itemB.save();
+      });
     }
     /**
-     * Unlinks two Zotero items bidirectionally
+     * Unlinks two Zotero items bidirectionally inside a SQLite transaction
      */
     async unlinkBidirectionalRelations(itemA, itemB) {
       if (!itemA || !itemB)
         return;
-      itemA.removeRelatedItem(itemB);
-      itemB.removeRelatedItem(itemA);
-      await itemA.saveTx();
-      await itemB.saveTx();
+      if (itemA.libraryID !== itemB.libraryID) {
+        return;
+      }
+      const uriA = Zotero.URI.getItemURI(itemA);
+      const uriB = Zotero.URI.getItemURI(itemB);
+      if (!itemA.relatedItems.includes(uriB) && !itemB.relatedItems.includes(uriA)) {
+        return;
+      }
+      await Zotero.DB.executeTransaction(async () => {
+        itemA.removeRelatedItem(itemB);
+        itemB.removeRelatedItem(itemA);
+        await itemA.save();
+        await itemB.save();
+      });
     }
     isRelated(itemA, itemB) {
       if (!itemA || !itemB)
@@ -6570,44 +6666,28 @@ If you do not know what it is, please click Cancel to deny.`);
       const relations = itemA.relatedItems;
       return relations.includes(Zotero.URI.getItemURI(itemB));
     }
-    /**
-     * Helper to integrate with Jasminum plugin for Chinese metadata extraction
-     */
-    async createItemByJasminum(title, cnkiURL) {
-      if (typeof Zotero.Jasminum === "undefined") {
-        throw new Error("Jasminum plugin is not installed.");
-      }
-      const Jasminum = Zotero.Jasminum;
-      const articleId = Jasminum.Scrape.getIDFromURL(cnkiURL);
-      const postData = Jasminum.Scrape.createRefPostData([articleId]);
-      const refText = await Jasminum.Scrape.getRefText(postData);
-      const win = Zotero.getActiveWindow();
-      const ZoteroPane = win?.ZoteroPane;
-      const libraryID = ZoteroPane ? ZoteroPane.getSelectedLibraryID() : 1;
-      const items = await Jasminum.Utils.trans2Items(refText, libraryID);
-      if (items && items.length > 0) {
-        const item = items[0];
-        item.setField("url", cnkiURL);
-        await item.saveTx();
-        return item;
-      }
-      return null;
-    }
   };
 
   // src/modules/views.ts
   var Views = class {
     constructor() {
-      this.currentItem = null;
-      this.cachedPapers = {
-        references: [],
-        citations: [],
-        related: []
-      };
+      // Tab-specific states Map to prevent shared singleton contamination
+      this.tabStates = /* @__PURE__ */ new Map();
+      // Loading lock Map to prevent API request spamming
+      this.loadingStates = /* @__PURE__ */ new Map();
       this.activeGraphLoops = /* @__PURE__ */ new Map();
       this.citationListeners = /* @__PURE__ */ new Map();
+      this.readerListenerId = null;
       this.api = new ApiClient();
       this.library = new LibraryManager();
+      this.readerListenerId = Zotero.Reader.registerListener("close", (reader) => {
+        this.stopGraphSimulation(reader);
+        this.removeInTextCitationHooks(reader);
+        if (reader.itemID) {
+          this.tabStates.delete(reader.itemID);
+          this.loadingStates.delete(reader.itemID);
+        }
+      });
     }
     /**
      * Called per window to inject CSS stylesheet into main document
@@ -6672,6 +6752,7 @@ If you do not know what it is, please click Cancel to deny.`);
         justify-content: center;
         border-radius: 3px;
         border: 1px solid #ccc;
+        user-select: none;
       }
       .sca-action-btn:hover {
         background-color: #ddd;
@@ -6707,6 +6788,9 @@ If you do not know what it is, please click Cancel to deny.`);
         (panel, deck, win, reader) => {
           if (!panel)
             return;
+          if (panel.querySelector(".sca-container")) {
+            return;
+          }
           this.injectStyles(win.document);
           const container = win.document.createElementNS("http://www.w3.org/1999/xhtml", "div");
           container.className = "sca-container";
@@ -6744,7 +6828,11 @@ If you do not know what it is, please click Cancel to deny.`);
         `;
           panel.appendChild(container);
           const refreshBtn = container.querySelector("#sca-refresh-btn");
-          refreshBtn.addEventListener("click", () => this.refreshData(panel, reader));
+          refreshBtn.addEventListener("click", () => {
+            this.library.clearCache();
+            this.api.clearCache();
+            this.refreshData(panel, reader);
+          });
           const graphToggle = container.querySelector("#sca-graph-toggle");
           const graphPanel = container.querySelector("#sca-graph-panel");
           graphToggle.addEventListener("click", () => {
@@ -6758,10 +6846,6 @@ If you do not know what it is, please click Cancel to deny.`);
           });
           this.registerSplitButtons(reader);
           this.registerInTextCitationHooks(reader, panel);
-          win.addEventListener("unload", () => {
-            this.stopGraphSimulation(reader);
-            this.removeInTextCitationHooks(reader);
-          });
           this.refreshData(panel, reader);
         },
         {
@@ -6777,10 +6861,14 @@ If you do not know what it is, please click Cancel to deny.`);
       const itemID = reader.itemID;
       if (!itemID)
         return;
-      const parentItem = Zotero.Items.get(itemID);
-      if (!parentItem)
+      if (this.loadingStates.get(itemID))
         return;
-      this.currentItem = parentItem;
+      this.loadingStates.set(itemID, true);
+      const parentItem = Zotero.Items.get(itemID);
+      if (!parentItem) {
+        this.loadingStates.set(itemID, false);
+        return;
+      }
       const refsList = panel.querySelector("#sca-refs-list");
       const citsList = panel.querySelector("#sca-cits-list");
       const relatedList = panel.querySelector("#sca-related-list");
@@ -6789,13 +6877,21 @@ If you do not know what it is, please click Cancel to deny.`);
       relatedList.innerHTML = "";
       const doi = parentItem.getField("DOI");
       const title = parentItem.getField("title");
-      let paperId = await this.api.getPaperId({ doi, title });
+      let paperId = null;
+      try {
+        paperId = await this.api.getPaperId({ doi, title });
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] getPaperId failed (offline?): " + e);
+      }
+      let tabData = {
+        references: [],
+        citations: [],
+        related: []
+      };
       if (!paperId) {
         refsList.innerHTML = "<div style='font-size: 11px; padding: 4px;'>Parsing local PDF...</div>";
         const parsedRefs = await this.parsePdfReferences(reader);
-        this.cachedPapers.references = parsedRefs;
-        this.cachedPapers.citations = [];
-        this.cachedPapers.related = [];
+        tabData.references = parsedRefs;
       } else {
         try {
           const [refs, cits, related] = await Promise.all([
@@ -6803,16 +6899,43 @@ If you do not know what it is, please click Cancel to deny.`);
             this.api.getCitations(paperId),
             this.api.getRecommendations(paperId)
           ]);
-          this.cachedPapers = { references: refs, citations: cits, related };
+          let orderedRefs = refs;
+          try {
+            const localRefs = await this.parsePdfReferences(reader);
+            if (localRefs.length > 0) {
+              orderedRefs = localRefs.map((local) => {
+                const matched = this.matchPaper(local, refs);
+                if (matched) {
+                  return {
+                    ...matched,
+                    paperId: local.paperId,
+                    // Keep local paperId for consistency
+                    description: local.description
+                    // Preserve raw context if needed
+                  };
+                }
+                return local;
+              });
+            }
+          } catch (err) {
+            Zotero.debug("[Semantic Citation] Error ordering references: " + err);
+          }
+          tabData = { references: orderedRefs, citations: cits, related };
         } catch (e) {
           Zotero.debug("[Semantic Citation] API Fetch error: " + e);
           refsList.innerHTML = "<div style='font-size: 11px; color: red;'>API Query Limit / Error.</div>";
+          this.loadingStates.set(itemID, false);
           return;
         }
       }
-      this.populateList(refsList, panel.querySelector("#sca-refs-count"), this.cachedPapers.references);
-      this.populateList(citsList, panel.querySelector("#sca-cits-count"), this.cachedPapers.citations);
-      this.populateList(relatedList, panel.querySelector("#sca-related-count"), this.cachedPapers.related);
+      this.tabStates.set(itemID, {
+        currentItem: parentItem,
+        cachedPapers: tabData
+      });
+      this.loadingStates.set(itemID, false);
+      this.populateList(refsList, panel.querySelector("#sca-refs-count"), tabData.references, parentItem);
+      this.populateList(citsList, panel.querySelector("#sca-cits-count"), tabData.citations, parentItem);
+      this.populateList(relatedList, panel.querySelector("#sca-related-count"), tabData.related, parentItem);
       const graphPanel = panel.querySelector("#sca-graph-panel");
       if (graphPanel.style.display !== "none") {
         this.startGraphSimulation(panel, reader);
@@ -6822,65 +6945,91 @@ If you do not know what it is, please click Cancel to deny.`);
      * Helper to parse references directly from PDF text layer
      */
     async parsePdfReferences(reader) {
-      const PDFViewerApplication = reader._internalReader._lastView._iframeWindow.PDFViewerApplication;
-      await PDFViewerApplication.pdfLoadingTask.promise;
-      await PDFViewerApplication.pdfViewer.pagesPromise;
-      const pdfDocument = PDFViewerApplication.pdfDocument;
-      const numPages = pdfDocument.numPages;
-      const pagesToScan = Math.min(numPages, 4);
-      let fullText = "";
-      for (let i = numPages; i > numPages - pagesToScan && i >= 1; i--) {
-        try {
-          const page = await pdfDocument.getPage(i);
-          const textContent = await page.getTextContent();
-          const pageText = textContent.items.map((item) => item.str).join(" ");
-          fullText = pageText + "\n" + fullText;
-        } catch (e) {
-          Zotero.debug("[Semantic Citation] Error reading PDF page: " + e);
+      try {
+        const PDFViewerApplication = reader?._internalReader?._lastView?._iframeWindow?.PDFViewerApplication;
+        if (!PDFViewerApplication)
+          return [];
+        await PDFViewerApplication.pdfLoadingTask.promise;
+        await PDFViewerApplication.pdfViewer.pagesPromise;
+        const pdfDocument = PDFViewerApplication.pdfDocument;
+        const numPages = pdfDocument.numPages;
+        const prefPages = parseInt(Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.preLoadingPageNum`), 10) || 4;
+        const pagesToScan = Math.min(numPages, prefPages);
+        let fullText = "";
+        for (let i = numPages; i > numPages - pagesToScan && i >= 1; i--) {
+          try {
+            const page = await pdfDocument.getPage(i);
+            const textContent = await page.getTextContent();
+            const pageText = textContent.items.map((item) => item.str).join(" ");
+            fullText = pageText + "\n" + fullText;
+          } catch (e) {
+            Zotero.debug("[Semantic Citation] Error reading PDF page: " + e);
+          }
         }
-      }
-      const refStart = fullText.search(/(References|Bibliography|参考文献)/i);
-      if (refStart === -1)
-        return [];
-      const refText = fullText.slice(refStart);
-      const parsed = [];
-      const entries = refText.split(/(?=\[\d+\]|\(\d+\)|\d+\.\s+[A-Z])/);
-      entries.slice(1).forEach((entry, idx) => {
-        const cleanText = entry.replace(/[\n\r]/g, " ").trim();
-        if (cleanText.length < 20)
-          return;
-        const yearMatch = cleanText.match(/\b(19|20)\d{2}\b/);
-        const year = yearMatch ? parseInt(yearMatch[0], 10) : void 0;
-        const title = cleanText.substring(0, 80) + "...";
-        parsed.push({
-          paperId: `local-${idx}`,
-          title,
-          year,
-          authors: ["Unknown Author"],
-          description: cleanText
+        const refStart = fullText.search(/(?:^|\n)\s*(References|Bibliography|参考文献|References and Notes|Literature Cited|Works Cited|Références|Literaturverzeichnis|Bibliografía)\s*(?:\n|$)/i);
+        if (refStart === -1)
+          return [];
+        const refText = fullText.slice(refStart);
+        const parsed = [];
+        const entries = refText.split(/(?=\[\d+\]|\(\d+\)|\d+\.\s+[A-Z])/);
+        entries.slice(1).forEach((entry, idx) => {
+          const cleanText = entry.replace(/[\n\r]/g, " ").trim();
+          if (cleanText.length < 20)
+            return;
+          const yearMatch = cleanText.match(/\b(19|20)\d{2}\b/);
+          const year = yearMatch ? parseInt(yearMatch[0], 10) : void 0;
+          let cleanTitle = cleanText.replace(/^(\[\d+\]|\(\d+\)|\d+\.)\s*/, "");
+          const titleMatch = cleanTitle.match(/(?:19|20)\d{2}\)?\.\s*(.+?)(?:\.|\?|:|$)/);
+          if (titleMatch && titleMatch[1] && titleMatch[1].trim().length > 10) {
+            cleanTitle = titleMatch[1].trim();
+          } else {
+            cleanTitle = cleanTitle.replace(/^[^.?!]+?(?:\.\s*|\?\s*|:\s*)/, "");
+          }
+          const title = cleanTitle.substring(0, 120).trim() || "Untitled Paper";
+          const doiMatch = cleanText.match(/\b(10\.\d{4,9}\/[-._;()/:a-z0-9]+)/i);
+          const doi = doiMatch ? doiMatch[1].replace(/[,.;]$/, "") : void 0;
+          const arxivMatch = cleanText.match(/\b(arxiv:)?(\d{4}\.\d{4,5})\b/i);
+          const arxiv = arxivMatch ? arxivMatch[2] : void 0;
+          parsed.push({
+            paperId: `local-${idx}`,
+            title,
+            year,
+            authors: ["Unknown Author"],
+            description: cleanText,
+            doi,
+            arxiv
+          });
         });
-      });
-      return parsed;
+        return parsed;
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] parsePdfReferences failed: " + e);
+        return [];
+      }
     }
     /**
      * Helper to populate standard list subsections with year-based colors and opacities
      */
-    async populateList(listDiv, countSpan, papers) {
+    async populateList(listDiv, countSpan, papers, parentItem) {
       listDiv.innerHTML = "";
       countSpan.textContent = `(${papers.length})`;
       if (papers.length === 0) {
         listDiv.innerHTML = "<div style='font-size: 11px; padding: 4px; color: #888;'>No records found.</div>";
         return;
       }
+      listDiv.addEventListener("scroll", () => {
+        const tooltips = listDiv.ownerDocument.querySelectorAll(".sca-tooltip");
+        tooltips.forEach((t) => t.remove());
+      });
       for (const paper of papers) {
-        const row = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+        const row = listDiv.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "div");
         row.className = "sca-paper-row";
-        const localItem = await this.library.searchLibraryItem({
+        let localItem = await this.library.searchLibraryItem({
           doi: paper.doi,
           arxiv: paper.arxiv,
           title: paper.title
         });
-        const inLibrary = localItem !== null;
+        let inLibrary = localItem !== null;
+        let isRelated = inLibrary && localItem ? this.library.isRelated(parentItem, localItem) : false;
         const currentYear = (/* @__PURE__ */ new Date()).getFullYear();
         const pubYear = paper.year || currentYear - 20;
         const age = Math.min(20, Math.max(0, currentYear - pubYear));
@@ -6902,36 +7051,68 @@ If you do not know what it is, please click Cancel to deny.`);
         const cleanTitle = paper.title.length > 50 ? paper.title.slice(0, 50) + "..." : paper.title;
         row.innerHTML = `
         <span class="sca-paper-title" style="color: ${itemColor};" title="${paper.title}">${cleanTitle}</span>
-        <span class="sca-action-btn" id="sca-act-${paper.paperId}">${inLibrary ? "-" : "+"}</span>
+        <span class="sca-action-btn" id="sca-act-${paper.paperId}">${isRelated ? "-" : "+"}</span>
       `;
         listDiv.appendChild(row);
         const titleSpan = row.querySelector(".sca-paper-title");
+        titleSpan.addEventListener("click", () => {
+          if (inLibrary && localItem) {
+            const win = Zotero.getActiveWindow();
+            if (win && win.ZoteroPane) {
+              win.ZoteroPane.selectItem(localItem.id);
+            }
+          } else if (paper.url) {
+            Zotero.launchURL(paper.url);
+          }
+        });
         this.bindTooltipCard(titleSpan, paper, inLibrary);
         const actBtn = row.querySelector(`#sca-act-${paper.paperId}`);
         actBtn.addEventListener("click", async () => {
-          if (inLibrary) {
-            if (this.currentItem && localItem) {
-              await this.library.unlinkBidirectionalRelations(this.currentItem, localItem);
+          if (isRelated) {
+            if (parentItem && localItem) {
+              await this.library.unlinkBidirectionalRelations(parentItem, localItem);
               actBtn.textContent = "+";
+              isRelated = false;
               row.style.opacity = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.notInLibraryOpacity`);
             }
           } else {
-            actBtn.textContent = "Loading...";
-            try {
-              let imported = null;
-              if (paper.doi) {
-                imported = await this.library.createItemFromIdentifiers({ DOI: paper.doi }, this.currentItem ? this.currentItem.getCollections() : []);
-              }
-              if (imported && this.currentItem) {
-                await this.library.linkBidirectionalRelations(this.currentItem, imported);
-                actBtn.textContent = "-";
-                row.style.opacity = "1";
-              } else {
+            if (inLibrary && localItem) {
+              await this.library.linkBidirectionalRelations(parentItem, localItem);
+              actBtn.textContent = "-";
+              isRelated = true;
+              row.style.opacity = "1";
+            } else {
+              actBtn.textContent = "Loading...";
+              try {
+                let imported = null;
+                if (paper.doi) {
+                  imported = await this.library.createItemFromIdentifiers(
+                    { DOI: paper.doi },
+                    parentItem ? parentItem.getCollections() : [],
+                    parentItem ? parentItem.libraryID : void 0
+                    // Pass group library constraints
+                  );
+                } else if (paper.arxiv) {
+                  imported = await this.library.createItemFromIdentifiers(
+                    { arXiv: paper.arxiv },
+                    parentItem ? parentItem.getCollections() : [],
+                    parentItem ? parentItem.libraryID : void 0
+                  );
+                }
+                if (imported && parentItem) {
+                  await this.library.linkBidirectionalRelations(parentItem, imported);
+                  actBtn.textContent = "-";
+                  inLibrary = true;
+                  isRelated = true;
+                  localItem = imported;
+                  row.style.opacity = "1";
+                } else {
+                  actBtn.textContent = "+";
+                }
+              } catch (err) {
+                Zotero.debug("[Semantic Citation] Import error: " + err);
                 actBtn.textContent = "+";
               }
-            } catch (err) {
-              Zotero.debug("[Semantic Citation] Import error: " + err);
-              actBtn.textContent = "+";
             }
           }
         });
@@ -6949,8 +7130,14 @@ If you do not know what it is, please click Cancel to deny.`);
       return `rgb(${r}, ${g}, ${b})`;
     }
     parseHex(hex) {
-      const clean = hex.replace("#", "");
+      let clean = (hex || "#888888").replace("#", "").trim();
+      if (clean.length === 3) {
+        clean = clean.split("").map((c) => c + c).join("");
+      }
       const num = parseInt(clean, 16);
+      if (isNaN(num)) {
+        return { r: 136, g: 136, b: 136 };
+      }
       return {
         r: num >> 16 & 255,
         g: num >> 8 & 255,
@@ -6982,7 +7169,12 @@ If you do not know what it is, please click Cancel to deny.`);
         `;
           doc.documentElement.appendChild(tooltip);
           const rect = element.getBoundingClientRect();
-          tooltip.style.left = `${rect.left + win.scrollX}px`;
+          const tooltipWidth = 320;
+          let left = rect.left + win.scrollX;
+          if (left + tooltipWidth > win.innerWidth) {
+            left = Math.max(10, win.innerWidth - tooltipWidth - 10);
+          }
+          tooltip.style.left = `${left}px`;
           tooltip.style.top = `${rect.bottom + win.scrollY + 5}px`;
         }, waitTime);
       });
@@ -7035,6 +7227,9 @@ If you do not know what it is, please click Cancel to deny.`);
         }
         await Zotero.Promise.delay(50);
       }
+      const readerID = reader.itemID.toString();
+      this.removeInTextCitationHooks(reader);
+      this.injectStyles(_win.document);
       let tooltip = null;
       let timer = null;
       let currentHoveredTarget = null;
@@ -7048,7 +7243,8 @@ If you do not know what it is, please click Cancel to deny.`);
           const idxMatch = href.match(/\d+/);
           if (idxMatch) {
             const idx = parseInt(idxMatch[0], 10) - 1;
-            const paper = this.cachedPapers.references[idx];
+            const state = this.tabStates.get(reader.itemID);
+            const paper = state?.cachedPapers.references[idx];
             if (paper && Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.hoverLink`)) {
               const waitTime = parseInt(Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.showTipAfterMillisecond`), 10) || 200;
               if (timer)
@@ -7077,12 +7273,14 @@ If you do not know what it is, please click Cancel to deny.`);
       const mouseOutListener = (event) => {
         const target = event.target;
         if (target.tagName === "A" && target.getAttribute("href")?.startsWith("#")) {
-          currentHoveredTarget = null;
-          if (timer)
-            _win.clearTimeout(timer);
-          if (tooltip) {
-            tooltip.remove();
-            tooltip = null;
+          if (currentHoveredTarget === target) {
+            currentHoveredTarget = null;
+            if (timer)
+              _win.clearTimeout(timer);
+            if (tooltip) {
+              tooltip.remove();
+              tooltip = null;
+            }
           }
         }
       };
@@ -7093,11 +7291,15 @@ If you do not know what it is, please click Cancel to deny.`);
           if (Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.clickLink`)) {
             event.preventDefault();
             event.stopPropagation();
-            const cmd = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.clickLink.cmd`);
-            await reader.menuCmd(cmd);
+            const hasSecondView = !!(_win.secondViewIframeWindow || _win.wrappedJSObject?.secondViewIframeWindow);
+            if (!hasSecondView) {
+              const cmd = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.clickLink.cmd`);
+              await reader.menuCmd(cmd);
+            }
             let secondWin;
+            let clickRetries = 0;
             while (!(secondWin = _win.secondViewIframeWindow || _win.wrappedJSObject?.secondViewIframeWindow)) {
-              if (!Zotero.Reader.getByTabID(reader.tabID))
+              if (clickRetries++ > 100 || !Zotero.Reader.getByTabID(reader.tabID))
                 return;
               await Zotero.Promise.delay(50);
             }
@@ -7111,7 +7313,7 @@ If you do not know what it is, please click Cancel to deny.`);
       _win.document.addEventListener("mouseover", hoverListener);
       _win.document.addEventListener("mouseout", mouseOutListener);
       _win.document.addEventListener("click", clickListener);
-      this.citationListeners.set(reader.itemID.toString(), {
+      this.citationListeners.set(readerID, {
         hover: hoverListener,
         click: clickListener,
         win: _win,
@@ -7144,20 +7346,26 @@ If you do not know what it is, please click Cancel to deny.`);
       if (!svg)
         return;
       svg.innerHTML = "";
+      const state = this.tabStates.get(reader.itemID);
+      if (!state)
+        return;
+      const currentItem = state.currentItem;
+      const cachedPapers = state.cachedPapers;
       const mode = Zotero.Prefs.get(`extensions.zotero.${config.addonRef}.graphMode`);
       const width = svg.clientWidth || 250;
       const height = svg.clientHeight || 250;
       const rawNodes = [
-        ...this.currentItem ? [{ paperId: "root", title: this.currentItem.getField("title"), year: parseInt(this.currentItem.getField("year"), 10) || (/* @__PURE__ */ new Date()).getFullYear(), authors: [] }] : [],
-        ...this.cachedPapers.references,
-        ...this.cachedPapers.citations,
-        ...this.cachedPapers.related
+        ...currentItem ? [{ paperId: "root", title: currentItem.getField("title"), year: parseInt(currentItem.getField("year"), 10) || (/* @__PURE__ */ new Date()).getFullYear(), authors: [] }] : [],
+        ...cachedPapers.references,
+        ...cachedPapers.citations,
+        ...cachedPapers.related
       ];
       const nodesMap = /* @__PURE__ */ new Map();
       const links = [];
-      await Promise.all(rawNodes.map(async (paper) => {
-        if (nodesMap.has(paper.paperId))
-          return;
+      const uniquePapers = Array.from(new Map(rawNodes.map((p) => [p.paperId, p])).values());
+      const win = panel.ownerDocument?.defaultView || window;
+      this.activeGraphLoops.set(readerID, { loopId: -1, win });
+      await Promise.all(uniquePapers.map(async (paper) => {
         const localItem = await this.library.searchLibraryItem({
           doi: paper.doi,
           arxiv: paper.arxiv,
@@ -7192,13 +7400,15 @@ If you do not know what it is, please click Cancel to deny.`);
           color
         });
       }));
+      if (!this.activeGraphLoops.has(readerID)) {
+        return;
+      }
       nodesMap.forEach((node) => {
         if (node.id !== "root" && nodesMap.has("root")) {
           links.push({ source: "root", target: node.id });
         }
       });
       const nodes = Array.from(nodesMap.values());
-      const win = panel.ownerDocument?.defaultView || window;
       const doc = panel.ownerDocument || win.document;
       const linkGroup = svg.appendChild(doc.createElementNS("http://www.w3.org/2000/svg", "g"));
       const nodeGroup = svg.appendChild(doc.createElementNS("http://www.w3.org/2000/svg", "g"));
@@ -7221,7 +7431,13 @@ If you do not know what it is, please click Cancel to deny.`);
         circle.appendChild(title);
         return nodeGroup.appendChild(circle);
       });
+      let alpha = 1;
       const stepSimulation = () => {
+        if (alpha < 0.05) {
+          this.activeGraphLoops.delete(readerID);
+          return;
+        }
+        alpha *= 0.98;
         const k = 0.04;
         const rep = 160;
         const damp = 0.85;
@@ -7233,7 +7449,7 @@ If you do not know what it is, please click Cancel to deny.`);
             const dy = n2.y - n1.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
             if (dist < 120) {
-              const force = rep / (dist * dist);
+              const force = rep / (dist * dist + 100);
               const fx = dx / dist * force;
               const fy = dy / dist * force;
               n1.vx -= fx;
@@ -7262,12 +7478,19 @@ If you do not know what it is, please click Cancel to deny.`);
         const cx = width / 2;
         const cy = height / 2;
         nodes.forEach((node, idx) => {
-          node.vx += (cx - node.x) * 0.015;
-          node.vy += (cy - node.y) * 0.015;
-          node.x += node.vx;
-          node.y += node.vy;
-          node.vx *= damp;
-          node.vy *= damp;
+          if (node.id === "root") {
+            node.x = cx;
+            node.y = cy;
+            node.vx = 0;
+            node.vy = 0;
+          } else {
+            node.vx += (cx - node.x) * 0.015;
+            node.vy += (cy - node.y) * 0.015;
+            node.x += node.vx;
+            node.y += node.vy;
+            node.vx *= damp;
+            node.vy *= damp;
+          }
           node.x = Math.max(10, Math.min(width - 10, node.x));
           node.y = Math.max(10, Math.min(height - 10, node.y));
           nodeElements[idx].setAttribute("cx", node.x.toString());
@@ -7297,12 +7520,18 @@ If you do not know what it is, please click Cancel to deny.`);
       }
     }
     /**
-     * Called during bootstrap shutdown to clean up all active listeners and animation loops
+     * Called during bootstrap shutdown to clean up all active listeners and UI buttons
      */
     onShutdown() {
+      if (this.readerListenerId) {
+        Zotero.Reader.unregisterListener(this.readerListenerId);
+        this.readerListenerId = null;
+      }
       for (const [readerID, entry] of this.activeGraphLoops.entries()) {
         try {
-          entry.win.cancelAnimationFrame(entry.loopId);
+          if (entry.loopId !== -1) {
+            entry.win.cancelAnimationFrame(entry.loopId);
+          }
         } catch (e) {
         }
       }
@@ -7318,11 +7547,58 @@ If you do not know what it is, please click Cancel to deny.`);
         }
       }
       this.citationListeners.clear();
+      try {
+        const readers = Zotero.Reader.getReaders();
+        for (const reader of readers) {
+          const _win = reader._iframeWindow?.wrappedJSObject;
+          if (_win) {
+            const container = _win.document.getElementById("sca-split-horizontally")?.parentElement;
+            if (container) {
+              container.remove();
+            }
+            const styleEl = _win.document.getElementById("semantic-citation-assistant-styles");
+            if (styleEl) {
+              styleEl.remove();
+            }
+          }
+        }
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error removing split buttons or styles on shutdown: " + e);
+      }
+      this.tabStates.clear();
+      this.loadingStates.clear();
+    }
+    /**
+     * Fuzzy matches a locally parsed reference against the list of API reference items
+     */
+    matchPaper(local, apiPapers) {
+      if (local.doi) {
+        const doi = local.doi.toLowerCase().trim();
+        const match = apiPapers.find((p) => p.doi?.toLowerCase().trim() === doi);
+        if (match)
+          return match;
+      }
+      if (local.arxiv) {
+        const arxiv = local.arxiv.toLowerCase().trim();
+        const match = apiPapers.find((p) => p.arxiv?.toLowerCase().trim() === arxiv);
+        if (match)
+          return match;
+      }
+      const cleanStr = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const cleanLocal = cleanStr(local.title.replace(/\.\.\.$/, ""));
+      if (cleanLocal.length < 10)
+        return null;
+      for (const paper of apiPapers) {
+        const cleanApi = cleanStr(paper.title);
+        if (cleanApi.includes(cleanLocal) || cleanLocal.includes(cleanApi)) {
+          return paper;
+        }
+      }
+      return null;
     }
   };
 
   // src/hooks.ts
-  var originalShow = null;
   var views = null;
   async function onStartup() {
     await Promise.all([
@@ -7333,6 +7609,14 @@ If you do not know what it is, please click Cancel to deny.`);
     views = new Views();
     await views.onInit();
     Zotero[config.addonInstance].views = views;
+    try {
+      const windows = Zotero.getMainWindows();
+      for (const win of windows) {
+        views.onMainWindowLoad(win);
+      }
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error retroactively calling onMainWindowLoad: " + e);
+    }
   }
   async function onMainWindowLoad(win) {
     initLocale();
@@ -7342,29 +7626,29 @@ If you do not know what it is, please click Cancel to deny.`);
       Zotero.unlockPromise,
       Zotero.uiReadyPromise
     ]);
-    if (!originalShow) {
-      originalShow = ztoolkit.ProgressWindow.prototype.show;
-      ztoolkit.ProgressWindow.prototype.show = function() {
-        Zotero.ProgressWindowSet.closeAll();
-        return originalShow.call(this, ...arguments);
-      };
-    }
     if (views) {
       views.onMainWindowLoad(win);
     }
   }
   async function onMainWindowUnload(win) {
-    ztoolkit.unregisterAll();
-    addon.data.dialog?.window?.close();
+    try {
+      addon.data.dialog?.window?.close();
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error closing dialog on unload: " + e);
+    }
   }
   function onShutdown() {
-    ztoolkit.unregisterAll();
-    if (views) {
-      views.onShutdown();
+    try {
+      ztoolkit.unregisterAll();
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error during unregisterAll on shutdown: " + e);
     }
-    if (originalShow) {
-      ztoolkit.ProgressWindow.prototype.show = originalShow;
-      originalShow = null;
+    if (views) {
+      try {
+        views.onShutdown();
+      } catch (e) {
+        Zotero.debug("[Semantic Citation] Error during views.onShutdown on shutdown: " + e);
+      }
     }
     try {
       const windows = Zotero.getMainWindows();
@@ -7376,8 +7660,12 @@ If you do not know what it is, please click Cancel to deny.`);
     } catch (e) {
       Zotero.debug("[Semantic Citation] Error cleaning styles on shutdown: " + e);
     }
-    addon.data.alive = false;
-    addon.data.dialog?.window?.close();
+    try {
+      addon.data.alive = false;
+      addon.data.dialog?.window?.close();
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error closing dialog on shutdown: " + e);
+    }
     delete Zotero[config.addonInstance];
   }
   async function onPrefsEvent(type, data) {

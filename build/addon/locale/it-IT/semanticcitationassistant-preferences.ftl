@@ -56,3 +56,13 @@ semanticcitationassistant-saveAPIReferences =
 semanticcitationassistant-caption-match = Abbina
 semanticcitationassistant-notInLibraryOpacity-start = Abbina elementi e rendi gli elementi che non sono nella biblioteca trasparenti
 semanticcitationassistant-notInLibraryOpacity-end = 
+
+semanticcitationassistant-caption-assistant-settings = Impostazioni di Semantic Citation Assistant
+semanticcitationassistant-apiKey-label = Chiave API Semantic Scholar:
+semanticcitationassistant-graphMode-label = Modalità Grafico delle Citazioni:
+semanticcitationassistant-showTipAfter-label = Mostra dettagli tooltip dopo aver sorvolato per:
+semanticcitationassistant-showTipAfter-unit = ms
+semanticcitationassistant-colorRanges-label = Intervalli di interpolazione colore:
+semanticcitationassistant-colorInLibrary-label = Nella biblioteca (Più recente a Più vecchio):
+semanticcitationassistant-colorNotInLibrary-label = Non nella biblioteca (Più recente a Più vecchio):
+semanticcitationassistant-colorRange-separator = a 

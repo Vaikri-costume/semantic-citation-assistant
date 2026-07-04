@@ -56,3 +56,13 @@ saveAPIReferences =
 caption-match = Abbina
 notInLibraryOpacity-start = Abbina elementi e rendi gli elementi che non sono nella biblioteca trasparenti
 notInLibraryOpacity-end = 
+
+caption-assistant-settings = Impostazioni di Semantic Citation Assistant
+apiKey-label = Chiave API Semantic Scholar:
+graphMode-label = Modalità Grafico delle Citazioni:
+showTipAfter-label = Mostra dettagli tooltip dopo aver sorvolato per:
+showTipAfter-unit = ms
+colorRanges-label = Intervalli di interpolazione colore:
+colorInLibrary-label = Nella biblioteca (Più recente a Più vecchio):
+colorNotInLibrary-label = Non nella biblioteca (Più recente a Più vecchio):
+colorRange-separator = a 

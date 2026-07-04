@@ -3,7 +3,6 @@ import { registerPrefsScripts, registerPrefs } from "./modules/prefs";
 import Views from "./modules/views";
 import { initLocale } from "./utils/locale";
 
-let originalShow: Function | null = null;
 let views: Views | null = null;
 
 async function onStartup() {
@@ -15,6 +14,16 @@ async function onStartup() {
   views = new Views();
   await views.onInit();
   Zotero[config.addonInstance].views = views;
+  
+  // Retroactively load views on main windows if any got loaded before startup finished
+  try {
+    const windows = Zotero.getMainWindows();
+    for (const win of windows) {
+      views.onMainWindowLoad(win);
+    }
+  } catch (e) {
+    Zotero.debug("[Semantic Citation] Error retroactively calling onMainWindowLoad: " + e);
+  }
 }
 
 async function onMainWindowLoad(win: Window): Promise<void> {
@@ -27,35 +36,33 @@ async function onMainWindowLoad(win: Window): Promise<void> {
     Zotero.uiReadyPromise,
   ]);
   
-  if (!originalShow) {
-    originalShow = ztoolkit.ProgressWindow.prototype.show;
-    ztoolkit.ProgressWindow.prototype.show = function () {
-      Zotero.ProgressWindowSet.closeAll();
-      return originalShow!.call(this, ...arguments);
-    };
-  }
-  
   if (views) {
     views.onMainWindowLoad(win);
   }
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  ztoolkit.unregisterAll();
-  addon.data.dialog?.window?.close();
+  try {
+    addon.data.dialog?.window?.close();
+  } catch (e) {
+    Zotero.debug("[Semantic Citation] Error closing dialog on unload: " + e);
+  }
 }
 
 
 function onShutdown(): void {
-  ztoolkit.unregisterAll();
+  try {
+    ztoolkit.unregisterAll();
+  } catch (e) {
+    Zotero.debug("[Semantic Citation] Error during unregisterAll on shutdown: " + e);
+  }
   
   if (views) {
-    views.onShutdown();
-  }
-
-  if (originalShow) {
-    ztoolkit.ProgressWindow.prototype.show = originalShow as any;
-    originalShow = null;
+    try {
+      views.onShutdown();
+    } catch (e) {
+      Zotero.debug("[Semantic Citation] Error during views.onShutdown on shutdown: " + e);
+    }
   }
   
   // Remove styling from all main windows without using global document
@@ -70,8 +77,12 @@ function onShutdown(): void {
   }
 
   // Remove addon object
-  addon.data.alive = false;
-  addon.data.dialog?.window?.close();
+  try {
+    addon.data.alive = false;
+    addon.data.dialog?.window?.close();
+  } catch (e) {
+    Zotero.debug("[Semantic Citation] Error closing dialog on shutdown: " + e);
+  }
   delete Zotero[config.addonInstance];
 }
 

@@ -64,15 +64,19 @@ function _getString(
   options: { branch?: string | undefined; args?: Record<string, unknown> } = {},
 ): string {
   const localStringWithPrefix = `${config.addonRef}-${localeString}`;
+  if (!addon.data.locale?.current) {
+    return localStringWithPrefix;
+  }
   const { branch, args } = options;
-  const pattern = addon.data.locale?.current.formatMessagesSync([
+  const pattern = addon.data.locale.current.formatMessagesSync([
     { id: localStringWithPrefix, args },
   ])[0];
   if (!pattern) {
     return localStringWithPrefix;
   }
   if (branch && pattern.attributes) {
-    return pattern.attributes[branch] || localStringWithPrefix;
+    const attr = pattern.attributes.find((a: any) => a.name === branch);
+    return attr ? attr.value : localStringWithPrefix;
   } else {
     return pattern.value || localStringWithPrefix;
   }

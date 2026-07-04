@@ -3,12 +3,18 @@ export default class Requests {
   /**
    * Record api response
    */
-  public cache: { [key: string]: any } = {}
+  public cache: { [key: string]: any } = {};
+  private cacheKeys: string[] = [];
+
+  public clearCache(): void {
+    this.cache = {};
+    this.cacheKeys = [];
+  }
 
   async get(url: string, responseType: string = "json", headers: object = {}) {
-    const k = JSON.stringify(arguments)
+    const k = JSON.stringify({ method: "GET", url, headers });
     if (this.cache[k]) {
-      return this.cache[k]
+      return this.cache[k];
     }
     let res = await Zotero.HTTP.request(
       "GET",
@@ -16,41 +22,57 @@ export default class Requests {
       {
         responseType: responseType,
         headers,
-        credentials: "include"
+        credentials: "include",
+        timeout: 10000
       } as any
-    )
+    );
     if (res.status == 200) {
-      this.cache[k] = res.response
-      return res.response
+      if (this.cacheKeys.length >= 200) {
+        const oldest = this.cacheKeys.shift();
+        if (oldest) delete this.cache[oldest];
+      }
+      this.cacheKeys.push(k);
+      this.cache[k] = res.response;
+      return res.response;
     } else {
-      ztoolkit.log(`get ${url} error`, res)
+      ztoolkit.log(`get ${url} error`, res);
+      throw new Error(`GET request failed with status ${res.status}`);
     }
   }
 
-  async post(url: string, body: object = {}, responseType: string = "json") {
-    const k = JSON.stringify(arguments)
+  async post(url: string, body: object = {}, responseType: string = "json", headers: object = {}) {
+    const k = JSON.stringify({ method: "POST", url, body, headers });
     if (this.cache[k]) {
-      return this.cache[k]
+      return this.cache[k];
     }
+    
+    const requestHeaders = Object.assign(
+      { "Content-Type": "application/json" },
+      headers
+    );
+
     let res = await Zotero.HTTP.request(
       "POST",
       url,
-      Object.assign({
+      {
         responseType: responseType,
-      }, (Object.keys(body).length > 0 ? {
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers: requestHeaders,
         body: JSON.stringify(body),
-        // credentials: "include"
-      } : {}))
-    )
+        credentials: "include",
+        timeout: 10000
+      } as any
+    );
     if (res.status == 200) {
-      this.cache[k] = res.response
-      return res.response
+      if (this.cacheKeys.length >= 200) {
+        const oldest = this.cacheKeys.shift();
+        if (oldest) delete this.cache[oldest];
+      }
+      this.cacheKeys.push(k);
+      this.cache[k] = res.response;
+      return res.response;
     } else {
-      // window.alert("error" + res.status)
-      ztoolkit.log(`post ${url} error`, res)
+      ztoolkit.log(`post ${url} error`, res);
+      throw new Error(`POST request failed with status ${res.status}`);
     }
   }
 }

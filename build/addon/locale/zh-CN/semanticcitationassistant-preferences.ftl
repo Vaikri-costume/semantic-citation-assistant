@@ -61,3 +61,13 @@ semanticcitationassistant-caption-match = 匹配
 semanticcitationassistant-notInLibraryOpacity-start = 匹配本地条目，并且以透明度
 semanticcitationassistant-notInLibraryOpacity-end = 显示不在我的文库的条目
 
+semanticcitationassistant-caption-assistant-settings = Semantic Citation Assistant 设置
+semanticcitationassistant-apiKey-label = Semantic Scholar API 密钥:
+semanticcitationassistant-graphMode-label = 引文网络图模式:
+semanticcitationassistant-showTipAfter-label = 悬停显示浮窗延迟:
+semanticcitationassistant-showTipAfter-unit = 毫秒
+semanticcitationassistant-colorRanges-label = 渐变色插值范围:
+semanticcitationassistant-colorInLibrary-label = 已在文库 (最新到最旧):
+semanticcitationassistant-colorNotInLibrary-label = 未在文库 (最新到最旧):
+semanticcitationassistant-colorRange-separator = 到
+

@@ -220,11 +220,18 @@ async function esbuild() {
     target: "firefox102",
     outfile: path.join(
       buildDir,
-      `addon/chrome/content/scripts/${config.addonRef}.js`,
+      "addon",
+      "chrome",
+      "content",
+      "scripts",
+      `${config.addonRef}.js`
     ),
     // Don't turn minify on
     // minify: true,
-  }).catch(() => exit(1));
+  }).catch((err) => {
+    console.error(err);
+    exit(1);
+  });
 }
 
 async function main() {

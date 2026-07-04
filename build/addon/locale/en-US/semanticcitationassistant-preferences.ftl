@@ -56,3 +56,13 @@ semanticcitationassistant-saveAPIReferences =
 semanticcitationassistant-caption-match = Match
 semanticcitationassistant-notInLibraryOpacity-start = Match items and show items that are not in my library with transparency
 semanticcitationassistant-notInLibraryOpacity-end = 
+
+semanticcitationassistant-caption-assistant-settings = Semantic Citation Assistant Settings
+semanticcitationassistant-apiKey-label = Semantic Scholar API Key:
+semanticcitationassistant-graphMode-label = Citation Graph Mode:
+semanticcitationassistant-showTipAfter-label = Show details tooltip after hovering for:
+semanticcitationassistant-showTipAfter-unit = ms
+semanticcitationassistant-colorRanges-label = Color Interpolation Ranges:
+semanticcitationassistant-colorInLibrary-label = In Library (Newest to Oldest):
+semanticcitationassistant-colorNotInLibrary-label = Not in Library (Newest to Oldest):
+semanticcitationassistant-colorRange-separator = to 
